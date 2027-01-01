@@ -1,0 +1,24 @@
+# Secrets & Keystores (NEVER commit)
+.env
+.env.local
+.env.*.local
+*keystore*.json
+*recovery*.json
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+dist/
+.vercel/
+*.tsbuildinfo
+
+# Foundry
+contracts/out/
+contracts/cache/
+contracts/broadcast/
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.log
