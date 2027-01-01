@@ -1,0 +1,74 @@
+{
+  "network": "X Layer Testnet",
+  "chainId": 1952,
+  "rpc": "https://testrpc.xlayer.tech/terigon",
+  "timestamp": "2027-01-01T18:30:31.003Z",
+  "deployer": "0x2E243A8D7a7C0aE368381707950Dbd011351ccdC",
+  "factoryAddress": "0xC81FDE6a5c4155875eb0E3fbb441d526d903F443",
+  "vaultAddress": "0xecafb68bf44866f1b74ca467ec68d39b88443a3e",
+  "mlDsaPkHashInitial": "0xc504fcc0fdf6150c9fc57dffb6ca24746fa26f8a3546a9997e46970aec94fcf7",
+  "mlDsaPkHashRotated": "0x616c4fe13e96752b752c939defe2fe1df3d2f37aaee1db8fbf31b373df9fe8d9",
+  "slhDsaPk": "0xbe3b345584346836b95db819e67f0bfd1e0b8dfa2d7ddc7e8001bac191321886",
+  "ecdsaLimitWei": "1000000000000000",
+  "finalNonce": "3",
+  "finalPqTxCount": "3",
+  "finalVaultBalanceWei": "0",
+  "transactions": [
+    {
+      "step": "createVault",
+      "hash": "0x70a3bd26e9db3c50f2ca711b3668d9e2fd75d1d57a424ac7ade65f0ab55c8d80",
+      "gasUsed": "1423089",
+      "blockNumber": "50369330",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0x70a3bd26e9db3c50f2ca711b3668d9e2fd75d1d57a424ac7ade65f0ab55c8d80",
+      "detail": "limit=0.001 OKB"
+    },
+    {
+      "step": "deposit",
+      "hash": "0xfad9bd079cac53034d92a0bb15e36f0f574e8c89637513d93bbdbe274a89120a",
+      "gasUsed": "22871",
+      "blockNumber": "50369337",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0xfad9bd079cac53034d92a0bb15e36f0f574e8c89637513d93bbdbe274a89120a",
+      "detail": "0.005 OKB via receive()"
+    },
+    {
+      "step": "spendRoutine",
+      "hash": "0x687163d8a3ae9a37d3db25ad0e08106f2631c76597d532f1357760bf268d3bd6",
+      "gasUsed": "39789",
+      "blockNumber": "50369344",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0x687163d8a3ae9a37d3db25ad0e08106f2631c76597d532f1357760bf268d3bd6",
+      "detail": "0.0005 OKB to deployer"
+    },
+    {
+      "step": "triggerQuantumFreeze",
+      "hash": "0x440542bc7f2370a0b8d1fde0e5a84d18e73396e22e3d43ed7692675dfb57142f",
+      "gasUsed": "53044",
+      "blockNumber": "50369348",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0x440542bc7f2370a0b8d1fde0e5a84d18e73396e22e3d43ed7692675dfb57142f",
+      "detail": "owner fast-freeze"
+    },
+    {
+      "step": "spendWithMLDSA",
+      "hash": "0xfca58436c993f34cb439ceb7372fad6fccc10f71f2a9d97cfff0063823b1f24b",
+      "gasUsed": "234470",
+      "blockNumber": "50369359",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0xfca58436c993f34cb439ceb7372fad6fccc10f71f2a9d97cfff0063823b1f24b",
+      "detail": "0.002 OKB (real ML-DSA-65 sig)"
+    },
+    {
+      "step": "recoverWithSLHDSA",
+      "hash": "0x258dad31bff34f15a43bc8215a743d3a8e54bdead501e728acc197324da66414",
+      "gasUsed": "337850",
+      "blockNumber": "50369374",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0x258dad31bff34f15a43bc8215a743d3a8e54bdead501e728acc197324da66414",
+      "detail": "rotate mlDsaPkHash + unfreeze (real SLH-DSA-SHA2-128s sig)"
+    },
+    {
+      "step": "emergencyWithdrawWithSLHDSA",
+      "hash": "0xae4244dcf5b024ec049aa791915d85b1bb07bbd38e78706d6576137983c0b6ae",
+      "gasUsed": "337780",
+      "blockNumber": "50369388",
+      "oklink": "https://www.oklink.com/xlayer-test/tx/0xae4244dcf5b024ec049aa791915d85b1bb07bbd38e78706d6576137983c0b6ae",
+      "detail": "0.0025 OKB rescued (real SLH-DSA-SHA2-128s sig)"
+    }
+  ]
+}
