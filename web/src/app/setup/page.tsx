@@ -4,19 +4,7 @@ import { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { parseEther, type Address, type Hex } from 'viem';
 import { useAccount, usePublicClient, useSwitchChain, useWalletClient } from 'wagmi';
-import {
-  Shield,
-  AlertTriangle,
-  Download,
-  CheckCircle2,
-  Lock,
-  KeyRound,
-  Trash2,
-  Rocket,
-  ExternalLink,
-  ArrowRight,
-  AlertCircle,
-} from 'lucide-react';
+import { ArrowRight, Check, Download, ExternalLink } from 'lucide-react';
 import { useNetwork } from '@/components/Providers';
 import { RecoveryCardPrint } from '@/components/RecoveryCardPrint';
 import { KeystoreSignerBox } from '@/components/KeystoreSignerBox';
@@ -48,6 +36,13 @@ interface WordChallenge {
   sha256: string;
 }
 
+const STEPS: Array<{ num: Step; label: string }> = [
+  { num: 1, label: 'Policy' },
+  { num: 2, label: 'Keys' },
+  { num: 3, label: 'Verify' },
+  { num: 4, label: 'Deploy' },
+];
+
 export default function SetupPage() {
   const { chainId } = useNetwork();
   const { address, isConnected, chainId: walletChainId } = useAccount();
@@ -78,7 +73,7 @@ export default function SetupPage() {
   const [mlDownloaded, setMlDownloaded] = useState(false);
   const [slhDownloadedOrPrinted, setSlhDownloadedOrPrinted] = useState(false);
 
-  // Ephemeral ref buffers wiped on transition to Step 3 (stored as SHA-256 word hashes only)
+  // Stored as SHA-256 word hashes only
   const [wordChallenges, setWordChallenges] = useState<WordChallenge[]>([]);
 
   // Step 3: Proof-of-Backup Gate
@@ -133,7 +128,6 @@ export default function SetupPage() {
     let mlSeed: Uint8Array | null = null;
     let slhSeed: Uint8Array | null = null;
     try {
-      // Yield once so the spinner paints before PBKDF2 (600k iters) runs
       await new Promise((r) => setTimeout(r, 30));
 
       mlSeed = generateMLDSASeed();
@@ -162,8 +156,8 @@ export default function SetupPage() {
       // Pick 3 random distinct indices: guarantee at least one from Part A and one from Part B
       const rnd = new Uint32Array(3);
       crypto.getRandomValues(rnd);
-      const idxA = rnd[0] % 18; // 0..17
-      const idxB = 18 + (rnd[1] % 18); // 18..35
+      const idxA = rnd[0] % 18;
+      const idxB = 18 + (rnd[1] % 18);
       let idxC = rnd[2] % 36;
       while (idxC === idxA || idxC === idxB) {
         idxC = (idxC + 1) % 36;
@@ -191,7 +185,6 @@ export default function SetupPage() {
     } catch (err) {
       setGenError(err instanceof Error ? err.message : 'Key generation failed.');
     } finally {
-      // Strictly wipe raw seed buffers immediately after keystore + mnemonic derivation
       zeroBytes(mlSeed, slhSeed);
       setGenerating(false);
     }
@@ -209,7 +202,6 @@ export default function SetupPage() {
     setSlhDownloadedOrPrinted(true);
   };
 
-  // Wipe all in-memory exported keystores & plaintext recovery words before Proof-of-Backup Gate
   const handleWipeAndVerify = () => {
     setMlKeystoreObj(null);
     setSlhRecoveryObj(null);
@@ -242,7 +234,6 @@ export default function SetupPage() {
     try {
       await new Promise((r) => setTimeout(r, 25));
       seed = await decryptKeystore(verifyKeystore, verifyPassphrase);
-      // verifyMLDSAChallenge runs a real local ML-DSA-65 sign+verify and zeroes seed + secretKey in finally
       const ok = verifyMLDSAChallenge(seed, mlPublicKeyHash);
       seed = null;
       if (!ok) {
@@ -270,13 +261,13 @@ export default function SetupPage() {
     for (let i = 0; i < 3; i++) {
       const entered = wordInputs[i].trim().toLowerCase();
       if (!entered) {
-        setWordsChallengeError(`Please enter Word #${wordChallenges[i].index1Based}.`);
+        setWordsChallengeError(`Enter Word #${wordChallenges[i].index1Based}.`);
         return;
       }
       const digest = await sha256Word(entered);
       if (digest !== wordChallenges[i].sha256) {
         setWordsChallengeError(
-          `Word #${wordChallenges[i].index1Based} (Part ${wordChallenges[i].part}) does not match your recovery card.`,
+          `Word #${wordChallenges[i].index1Based} (Part ${wordChallenges[i].part}) does not match.`,
         );
         setWordsChallengePassed(false);
         return;
@@ -288,7 +279,15 @@ export default function SetupPage() {
 
   const handleDeploy = async () => {
     setDeployError(null);
-    if (!canDeploy || !walletClient || !address || !factoryAddress || !mlPublicKeyHash || !slhPublicKeyHex || parsedLimitWei === null) {
+    if (
+      !canDeploy ||
+      !walletClient ||
+      !address ||
+      !factoryAddress ||
+      !mlPublicKeyHash ||
+      !slhPublicKeyHex ||
+      parsedLimitWei === null
+    ) {
       return;
     }
     setDeployBusy(true);
@@ -332,129 +331,101 @@ export default function SetupPage() {
     }
   };
 
-  const stepTab = (num: Step, label: string) => {
-    const active = step === num;
-    const completed = step > num || (num === 4 && !!deployedVault);
-    return (
-      <div
-        className={`flex items-center gap-2 rounded-lg border px-3 py-2 text-xs font-medium ${
-          active
-            ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-            : completed
-              ? 'border-[#243044] bg-[#0c1119] text-emerald-400'
-              : 'border-[#1c2536] bg-[#0c1119]/60 text-[#64748b]'
-        }`}
-      >
-        <span
-          className={`h-5 w-5 rounded-full flex items-center justify-center font-mono text-[10px] ${
-            completed ? 'bg-emerald-500 text-[#04110b]' : active ? 'bg-emerald-500/20 text-emerald-300' : 'bg-[#1c2536]'
-          }`}
-        >
-          {completed ? '✓' : num}
-        </span>
-        <span className="hidden sm:inline">{label}</span>
-      </div>
-    );
-  };
-
   return (
-    <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-10 space-y-8">
-      <div className="no-print space-y-2">
-        <div className="text-xs font-mono uppercase tracking-widest text-emerald-400">
-          Non-Custodial Guided Deployment · X Layer ({chainId})
+    <div className="mx-auto max-w-xl px-4 sm:px-6 py-12 space-y-8">
+      <div className="no-print space-y-1">
+        <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#52525B]">
+          X Layer ({chainId}) · Non-Custodial Setup
         </div>
-        <h1 className="text-3xl font-semibold text-white">Create Your AEGIS Hybrid PQ Vault</h1>
-        <p className="text-sm text-[#8a99b3]">
-          All post-quantum keys are generated locally in your browser using WebCrypto randomness and encrypted before
-          export. Deployment stays strictly locked until you prove you backed up both keys.
-        </p>
+        <h1 className="text-2xl font-semibold tracking-tight text-[#FAFAFA]">Create Vault</h1>
       </div>
 
-      {/* Step Indicator */}
-      <div className="no-print grid grid-cols-4 gap-2.5">
-        {stepTab(1, 'Policy')}
-        {stepTab(2, 'Keygen & Backup')}
-        {stepTab(3, 'Proof-of-Backup')}
-        {stepTab(4, 'Deploy Vault')}
+      {/* Horizontal 4-step indicator */}
+      <div className="no-print flex items-center justify-between border-b border-[#232329] pb-4 text-xs">
+        {STEPS.map((s, idx) => {
+          const active = step === s.num;
+          const done = step > s.num || (s.num === 4 && !!deployedVault);
+          return (
+            <div key={s.num} className="flex items-center gap-2">
+              <span
+                className={`font-mono tabular-nums ${
+                  active ? 'text-[#FAFAFA] font-medium' : done ? 'text-[#22C55E]' : 'text-[#52525B]'
+                }`}
+              >
+                {s.num}. {s.label}
+              </span>
+              {idx < STEPS.length - 1 && <span className="text-[#52525B] select-none">→</span>}
+            </div>
+          );
+        })}
       </div>
 
       {/* STEP 1 — Policy */}
       {step === 1 && (
-        <section className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-6">
-          <div>
-            <h2 className="text-lg font-semibold text-white">Step 1 · Configure Vault Policy</h2>
-            <p className="text-sm text-[#8a99b3] mt-1">
-              Set a public label and the maximum native OKB spendable per transaction with your regular ECDSA wallet alone.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+        <section className="space-y-6">
+          <div className="space-y-4">
             <div>
-              <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">
-                Vault Label (visible on Public Trust Page)
+              <label htmlFor="vault-label" className="block text-xs font-medium text-[#FAFAFA] mb-1.5">
+                Vault Label
               </label>
               <input
+                id="vault-label"
                 type="text"
                 value={vaultLabel}
                 onChange={(e) => setVaultLabel(e.target.value)}
-                placeholder="e.g. Personal Reserve or Treasury"
+                placeholder="Treasury or Personal Reserve"
                 maxLength={64}
-                className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3.5 py-2.5 text-sm text-white placeholder:text-[#475569] focus:outline-none focus:border-emerald-500/60"
+                className="w-full rounded-md border border-[#232329] bg-[#111113] px-3 py-2.5 text-sm text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
               />
+              <p className="mt-1 text-[11px] text-[#52525B]">
+                Displayed publicly on /vault/[address].
+              </p>
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">
+              <label htmlFor="ecdsa-limit" className="block text-xs font-medium text-[#FAFAFA] mb-1.5">
                 Routine Per-Tx ECDSA Limit (OKB)
               </label>
               <input
+                id="ecdsa-limit"
                 type="number"
                 step="any"
                 min="0"
                 value={ecdsaLimitOkb}
                 onChange={(e) => setEcdsaLimitOkb(e.target.value)}
-                className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3.5 py-2.5 font-mono text-sm text-white focus:outline-none focus:border-emerald-500/60"
+                className="w-full rounded-md border border-[#232329] bg-[#111113] px-3 py-2.5 font-mono tabular-nums text-sm text-[#FAFAFA] focus:outline-none focus:border-[#8E8E93]"
               />
               {parsedLimitWei === null && (
-                <p className="mt-1 text-xs text-rose-400">Enter a valid non-negative OKB amount.</p>
+                <p className="mt-1 text-xs text-[#EF4444]">Enter a valid non-negative OKB amount.</p>
               )}
             </div>
           </div>
 
-          <div className="flex items-start gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-4 text-xs text-amber-200/90">
-            <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-400" />
-            <div className="space-y-1">
-              <div className="font-semibold text-amber-300">ECDSA Exposure Cap Warning</div>
-              <p>
-                If your everyday wallet is phished or compromised, an attacker could spend up to{' '}
-                <span className="font-mono font-semibold text-white">{ecdsaLimitOkb || '0'} OKB per transaction</span>{' '}
-                until you trigger Quantum Freeze. All ERC-20 tokens default to a routine limit of{' '}
-                <span className="font-mono font-semibold text-white">0</span> (require ML-DSA-65 unless changed later).
-              </p>
-            </div>
+          <div className="border-l-2 border-[#F59E0B] pl-3.5 py-0.5 text-xs text-[#8E8E93] leading-relaxed">
+            If your regular wallet is compromised, an attacker can spend up to{' '}
+            <span className="font-mono tabular-nums text-[#FAFAFA]">
+              {ecdsaLimitOkb || '0'} OKB/tx
+            </span>{' '}
+            until Quantum Freeze is triggered. All ERC-20 tokens default to a routine cap of{' '}
+            <span className="font-mono text-[#FAFAFA]">0</span>.
           </div>
 
           {!factoryAddress && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-200">
-              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5 text-rose-400" />
-              <span>
-                No <code className="font-mono">PQVaultFactory</code> address is configured for X Layer Mainnet (196) yet.
-                Switch to Testnet (1952) in the top navbar to deploy and test live vaults.
-              </span>
+            <div className="border-l-2 border-[#EF4444] pl-3.5 py-0.5 text-xs text-[#EF4444]">
+              No PQVaultFactory configured for X Layer Mainnet (196). Switch to Testnet (1952) to
+              deploy.
             </div>
           )}
 
-          <div className="flex justify-end">
-            <button
-              type="button"
-              disabled={parsedLimitWei === null}
-              onClick={() => setStep(2)}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04110b] px-5 py-2.5 text-sm font-semibold transition-colors"
-            >
-              Continue to PQ Key Generation
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
+          <button
+            type="button"
+            disabled={parsedLimitWei === null}
+            onClick={() => setStep(2)}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-40 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
+          >
+            Continue to Key Generation
+            <ArrowRight className="h-3.5 w-3.5" />
+          </button>
         </section>
       )}
 
@@ -462,19 +433,16 @@ export default function SetupPage() {
       {step === 2 && (
         <section className="space-y-6">
           {!mlKeystoreObj && (
-            <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-5">
-              <div>
-                <h2 className="text-lg font-semibold text-white">Step 2 · Generate Local Post-Quantum Keys</h2>
-                <p className="text-sm text-[#8a99b3] mt-1">
-                  Generates a fresh 32-byte <strong className="text-white">ML-DSA-65</strong> active key and an
-                  independent 48-byte <strong className="text-white">SLH-DSA-SHA2-128s</strong> cold recovery key
-                  directly in your browser.
-                </p>
-              </div>
+            <div className="space-y-5">
+              <p className="text-xs text-[#8E8E93] leading-relaxed">
+                Generates a 32-byte ML-DSA-65 active key and an independent 48-byte
+                SLH-DSA-SHA2-128s cold recovery key locally. Encrypted with PBKDF2-SHA256 (600,000
+                iterations) + AES-256-GCM before export.
+              </p>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="space-y-4">
                 <div>
-                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">
+                  <label className="block text-xs font-medium text-[#FAFAFA] mb-1.5">
                     Keystore Passphrase (min {MIN_PASSPHRASE_LENGTH} chars)
                   </label>
                   <input
@@ -483,49 +451,45 @@ export default function SetupPage() {
                     onChange={(e) => setPassphrase(e.target.value)}
                     placeholder="Choose a strong passphrase"
                     autoComplete="new-password"
-                    className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3.5 py-2.5 text-sm text-white placeholder:text-[#475569] focus:outline-none focus:border-emerald-500/60"
+                    className="w-full rounded-md border border-[#232329] bg-[#111113] px-3 py-2.5 text-sm text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-[#cbd5e1] mb-1.5">Confirm Passphrase</label>
+                  <label className="block text-xs font-medium text-[#FAFAFA] mb-1.5">
+                    Confirm Passphrase
+                  </label>
                   <input
                     type="password"
                     value={passphraseConfirm}
                     onChange={(e) => setPassphraseConfirm(e.target.value)}
                     placeholder="Re-enter passphrase"
                     autoComplete="new-password"
-                    className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3.5 py-2.5 text-sm text-white placeholder:text-[#475569] focus:outline-none focus:border-emerald-500/60"
+                    className="w-full rounded-md border border-[#232329] bg-[#111113] px-3 py-2.5 text-sm text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                   />
                 </div>
               </div>
 
-              <div className="text-xs text-[#8a99b3] flex items-center gap-2">
-                <Lock className="h-3.5 w-3.5 text-emerald-400" />
-                Encrypted with WebCrypto PBKDF2-SHA256 (600,000 iterations) + AES-256-GCM. Never leaves this device.
-              </div>
-
               {genError && (
-                <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                <div className="border-l-2 border-[#EF4444] pl-3 py-0.5 text-xs text-[#EF4444]">
                   {genError}
                 </div>
               )}
 
-              <div className="flex items-center justify-between pt-2">
+              <div className="flex items-center justify-between gap-3 pt-2">
                 <button
                   type="button"
                   onClick={() => setStep(1)}
-                  className="text-xs text-[#8a99b3] hover:text-white transition-colors"
+                  className="text-xs text-[#8E8E93] hover:text-[#FAFAFA] transition-colors"
                 >
-                  ← Back to Policy
+                  Back
                 </button>
                 <button
                   type="button"
                   disabled={generating}
                   onClick={handleGenerateKeys}
-                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#04110b] px-5 py-2.5 text-sm font-semibold transition-colors"
+                  className="inline-flex items-center justify-center rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-50 text-[#09090B] px-5 py-2.5 text-xs font-medium transition-colors"
                 >
-                  <KeyRound className="h-4 w-4" />
-                  {generating ? 'Generating & Encrypting (600k PBKDF2)…' : 'Generate ML-DSA & SLH-DSA Keys'}
+                  {generating ? 'Generating & Encrypting…' : 'Generate Keys'}
                 </button>
               </div>
             </div>
@@ -534,67 +498,67 @@ export default function SetupPage() {
           {mlKeystoreObj && mlPublicKeyHash && slhPublicKeyHex && slhWordsPartA && slhWordsPartB && (
             <div className="space-y-6">
               {/* Public commitments */}
-              <div className="no-print rounded-xl border border-emerald-500/30 bg-[#0c1119] p-5 space-y-3">
-                <div className="flex items-center gap-2 text-sm font-semibold text-emerald-400">
-                  <CheckCircle2 className="h-4 w-4" />
-                  Keys Generated Locally — Raw Seeds Zeroed from Memory
+              <div className="no-print border-t border-b border-[#232329] divide-y divide-[#232329] text-[11px] font-mono tabular-nums">
+                <div className="py-3 flex flex-col gap-1">
+                  <span className="text-[#52525B] uppercase font-sans text-[10px] tracking-wider">
+                    mlDsaPkHash (FIPS 204)
+                  </span>
+                  <span className="text-[#FAFAFA] break-all">{mlPublicKeyHash}</span>
                 </div>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
-                  <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                    <div className="text-[#8a99b3] text-[10px] uppercase mb-1">ML-DSA-65 Commitment (mlDsaPkHash)</div>
-                    <div className="text-white break-all">{mlPublicKeyHash}</div>
-                  </div>
-                  <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                    <div className="text-[#8a99b3] text-[10px] uppercase mb-1">SLH-DSA-128s Public Key (slhDsaPk)</div>
-                    <div className="text-white break-all">{slhPublicKeyHex}</div>
-                  </div>
+                <div className="py-3 flex flex-col gap-1">
+                  <span className="text-[#52525B] uppercase font-sans text-[10px] tracking-wider">
+                    slhDsaPk (FIPS 205)
+                  </span>
+                  <span className="text-[#FAFAFA] break-all">{slhPublicKeyHex}</span>
                 </div>
               </div>
 
               {/* Downloads */}
-              <div className="no-print grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-5 space-y-3">
-                  <div className="text-sm font-semibold text-white">1. Active Keystore (Required)</div>
-                  <p className="text-xs text-[#8a99b3]">
-                    Encrypted ML-DSA-65 seed for authorizing high-value spends, limit updates, and relayer freezes.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleDownloadMlKeystore}
-                    className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold transition-colors ${
-                      mlDownloaded
-                        ? 'bg-emerald-500/15 border border-emerald-500/40 text-emerald-300'
-                        : 'bg-emerald-500 hover:bg-emerald-400 text-[#04110b]'
-                    }`}
-                  >
-                    <Download className="h-4 w-4" />
-                    {mlDownloaded ? 'Downloaded aegis-mldsa-keystore.json ✓' : 'Download aegis-mldsa-keystore.json'}
-                  </button>
-                </div>
+              <div className="no-print space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleDownloadMlKeystore}
+                  className={`w-full flex items-center justify-between rounded-md px-4 py-2.5 text-xs font-medium transition-colors ${
+                    mlDownloaded
+                      ? 'border border-[#232329] bg-[#111113] text-[#22C55E]'
+                      : 'bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[#09090B]'
+                  }`}
+                >
+                  <span className="font-mono">aegis-mldsa-keystore.json</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    {mlDownloaded ? (
+                      <>
+                        <Check className="h-3.5 w-3.5" /> Downloaded
+                      </>
+                    ) : (
+                      <>
+                        <Download className="h-3.5 w-3.5" /> Download (Required)
+                      </>
+                    )}
+                  </span>
+                </button>
 
-                <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-5 space-y-3">
-                  <div className="text-sm font-semibold text-white">2. Digital Recovery File (Optional Secondary Backup)</div>
-                  <p className="text-xs text-[#8a99b3]">
-                    Encrypted SLH-DSA-SHA2-128s seed using the same passphrase. Always save the 36-word card below too.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={handleDownloadSlhRecoveryJson}
-                    className={`w-full inline-flex items-center justify-center gap-2 rounded-lg px-4 py-2.5 text-xs font-semibold transition-colors border ${
-                      slhDownloadedOrPrinted
-                        ? 'bg-sky-500/15 border-sky-500/40 text-sky-300'
-                        : 'bg-[#111824] border-[#243044] hover:border-sky-400/50 text-white'
-                    }`}
-                  >
-                    <Download className="h-4 w-4" />
-                    {slhDownloadedOrPrinted
-                      ? 'Backup Saved aegis-slhdsa-recovery.json ✓'
-                      : 'Download aegis-slhdsa-recovery.json'}
-                  </button>
-                </div>
+                <button
+                  type="button"
+                  onClick={handleDownloadSlhRecoveryJson}
+                  className="w-full flex items-center justify-between rounded-md border border-[#232329] bg-[#111113] hover:bg-[#18181B] px-4 py-2.5 text-xs text-[#FAFAFA] transition-colors"
+                >
+                  <span className="font-mono text-[#8E8E93]">aegis-slhdsa-recovery.json</span>
+                  <span className="inline-flex items-center gap-1.5 text-[#8E8E93]">
+                    {slhDownloadedOrPrinted ? (
+                      <span className="text-[#22C55E] inline-flex items-center gap-1">
+                        <Check className="h-3.5 w-3.5" /> Saved
+                      </span>
+                    ) : (
+                      <>
+                        <Download className="h-3.5 w-3.5" /> Optional Backup
+                      </>
+                    )}
+                  </span>
+                </button>
               </div>
 
-              {/* Printable 36-word recovery card */}
+              {/* Printable 3x6 Part A / 3x6 Part B recovery card */}
               <RecoveryCardPrint
                 vaultLabel={vaultLabel || 'AEGIS Smart Vault'}
                 slhDsaPk={slhPublicKeyHex}
@@ -603,25 +567,25 @@ export default function SetupPage() {
                 chainId={chainId}
               />
 
-              <div className="no-print flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-xl border border-[#1c2536] bg-[#0c1119] p-5">
-                <label className="inline-flex items-center gap-2.5 text-xs text-[#cbd5e1] cursor-pointer">
+              <div className="no-print space-y-4 pt-2 border-t border-[#232329]">
+                <label className="flex items-start gap-2.5 text-xs text-[#8E8E93] cursor-pointer">
                   <input
                     type="checkbox"
                     checked={slhDownloadedOrPrinted}
                     onChange={(e) => setSlhDownloadedOrPrinted(e.target.checked)}
-                    className="h-4 w-4 rounded border-[#334155] bg-[#070a0f] accent-emerald-500"
+                    className="mt-0.5 h-3.5 w-3.5 rounded-[3px] border border-[#232329] bg-[#111113] accent-[#FAFAFA]"
                   />
-                  I have written down or printed all 36 SLH-DSA recovery words offline.
+                  <span>I have saved or printed all 36 recovery words offline.</span>
                 </label>
 
                 <button
                   type="button"
                   disabled={!mlDownloaded || !slhDownloadedOrPrinted}
                   onClick={handleWipeAndVerify}
-                  className="inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-[#110a00] px-5 py-2.5 text-xs font-semibold transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
                 >
-                  <Trash2 className="h-4 w-4" />
-                  Wipe Memory & Proceed to Proof-of-Backup
+                  Wipe Memory & Continue to Verify
+                  <ArrowRight className="h-3.5 w-3.5" />
                 </button>
               </div>
             </div>
@@ -631,218 +595,222 @@ export default function SetupPage() {
 
       {/* STEP 3 — Mandatory Proof-of-Backup Gate */}
       {step === 3 && (
-        <section className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-6">
-          <div>
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-amber-400 mb-1">
-              <Shield className="h-3.5 w-3.5" />
-              Mandatory Anti-Lockout Gate
-            </div>
-            <h2 className="text-lg font-semibold text-white">Step 3 · Prove Both Backups Before Deploying</h2>
-            <p className="text-sm text-[#8a99b3] mt-1">
-              In-memory keys and plaintext recovery words have been wiped. Pass both checks below to unlock vault
-              deployment.
-            </p>
-          </div>
+        <section className="space-y-8">
+          <p className="text-xs text-[#8E8E93] leading-relaxed">
+            In-memory keys and recovery words have been cleared. Complete both checks below to unlock
+            vault deployment.
+          </p>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Check A: ML-DSA keystore re-upload + local sign/verify challenge */}
-            <div className="rounded-xl border border-[#1c2536] bg-[#0a0f17] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-white">Check 1 · ML-DSA-65 Keystore Challenge</h3>
-                {mlChallengePassed && (
-                  <span className="inline-flex items-center gap-1 text-xs font-mono text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4" /> PASSED
-                  </span>
-                )}
-              </div>
-
-              <KeystoreSignerBox
-                expectedMlDsaPkHash={mlPublicKeyHash ?? undefined}
-                keystore={verifyKeystore}
-                onKeystoreLoaded={setVerifyKeystore}
-                passphrase={verifyPassphrase}
-                onPassphraseChange={setVerifyPassphrase}
-                title="Re-upload aegis-mldsa-keystore.json"
-              />
-
-              {mlChallengeError && (
-                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
-                  {mlChallengeError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={mlChallengeBusy || mlChallengePassed}
-                onClick={handleVerifyKeystoreChallenge}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#04110b] px-4 py-2.5 text-xs font-semibold transition-colors"
+          {/* Check 1 */}
+          <div className="rounded-md border border-[#232329] bg-[#111113] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-[#FAFAFA] uppercase tracking-wider">
+                Check 1 · ML-DSA-65 Keystore
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1.5 text-[11px] font-mono ${
+                  mlChallengePassed ? 'text-[#22C55E]' : 'text-[#52525B]'
+                }`}
               >
-                {mlChallengePassed
-                  ? 'Local ML-DSA-65 Sign & Verify Passed ✓'
-                  : mlChallengeBusy
-                    ? 'Decrypting & Signing Challenge…'
-                    : 'Run Local ML-DSA-65 Sign & Verify'}
-              </button>
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    mlChallengePassed ? 'bg-[#22C55E]' : 'bg-[#52525B]'
+                  }`}
+                />
+                {mlChallengePassed ? 'PASSED' : 'PENDING'}
+              </span>
             </div>
 
-            {/* Check B: 3 Random SLH-DSA Recovery Words */}
-            <div className="rounded-xl border border-[#1c2536] bg-[#0a0f17] p-5 space-y-4">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-sm font-semibold text-white">Check 2 · 36-Word Recovery Spot-Check</h3>
-                {wordsChallengePassed && (
-                  <span className="inline-flex items-center gap-1 text-xs font-mono text-emerald-400">
-                    <CheckCircle2 className="h-4 w-4" /> PASSED
-                  </span>
-                )}
+            <KeystoreSignerBox
+              expectedMlDsaPkHash={mlPublicKeyHash ?? undefined}
+              keystore={verifyKeystore}
+              onKeystoreLoaded={setVerifyKeystore}
+              passphrase={verifyPassphrase}
+              onPassphraseChange={setVerifyPassphrase}
+              title="Re-upload aegis-mldsa-keystore.json"
+            />
+
+            {mlChallengeError && (
+              <div className="border-l-2 border-[#EF4444] pl-3 py-0.5 text-xs text-[#EF4444]">
+                {mlChallengeError}
               </div>
+            )}
 
-              <p className="text-xs text-[#8a99b3]">
-                Enter the exact words from your offline SLH-DSA-SHA2-128s Recovery Card:
-              </p>
-
-              <div className="space-y-3">
-                {wordChallenges.map((c, idx) => (
-                  <div key={c.index1Based}>
-                    <label className="block text-[11px] font-mono text-[#cbd5e1] mb-1">
-                      Word #{c.index1Based} <span className="text-[#8a99b3]">(Part {c.part})</span>
-                    </label>
-                    <input
-                      type="text"
-                      disabled={wordsChallengePassed}
-                      value={wordInputs[idx]}
-                      onChange={(e) => {
-                        const next = [...wordInputs] as [string, string, string];
-                        next[idx] = e.target.value;
-                        setWordInputs(next);
-                        setWordsChallengeError(null);
-                      }}
-                      placeholder={`Enter word #${c.index1Based}`}
-                      autoComplete="off"
-                      spellCheck={false}
-                      className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-sm text-white placeholder:text-[#475569] focus:outline-none focus:border-amber-500/60 disabled:opacity-60"
-                    />
-                  </div>
-                ))}
-              </div>
-
-              {wordsChallengeError && (
-                <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-2.5 text-xs text-rose-300">
-                  {wordsChallengeError}
-                </div>
-              )}
-
-              <button
-                type="button"
-                disabled={wordsChallengePassed}
-                onClick={handleVerifyRecoveryWords}
-                className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-amber-500 hover:bg-amber-400 disabled:opacity-50 text-[#110a00] px-4 py-2.5 text-xs font-semibold transition-colors"
-              >
-                {wordsChallengePassed ? 'Recovery Words Verified ✓' : 'Verify 3 Recovery Words'}
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center justify-between pt-2 border-t border-[#1c2536]">
-            <span className="text-xs text-[#8a99b3]">
-              Deploy Vault remains strictly locked until both checks pass.
-            </span>
             <button
               type="button"
-              disabled={!backupGatePassed}
-              onClick={() => setStep(4)}
-              className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04110b] px-5 py-2.5 text-sm font-semibold transition-colors"
+              disabled={mlChallengeBusy || mlChallengePassed}
+              onClick={handleVerifyKeystoreChallenge}
+              className="w-full rounded-md border border-[#232329] bg-[#09090B] hover:bg-[#18181B] disabled:opacity-50 text-[#FAFAFA] px-4 py-2 text-xs font-medium transition-colors"
             >
-              Proceed to Deploy
-              <ArrowRight className="h-4 w-4" />
+              {mlChallengePassed
+                ? 'Sign & Verify Passed'
+                : mlChallengeBusy
+                  ? 'Decrypting & Signing…'
+                  : 'Run Local Sign & Verify Challenge'}
             </button>
           </div>
+
+          {/* Check 2 */}
+          <div className="rounded-md border border-[#232329] bg-[#111113] p-5 space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-xs font-semibold text-[#FAFAFA] uppercase tracking-wider">
+                Check 2 · 36-Word Spot-Check
+              </h2>
+              <span
+                className={`inline-flex items-center gap-1.5 text-[11px] font-mono ${
+                  wordsChallengePassed ? 'text-[#22C55E]' : 'text-[#52525B]'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    wordsChallengePassed ? 'bg-[#22C55E]' : 'bg-[#52525B]'
+                  }`}
+                />
+                {wordsChallengePassed ? 'PASSED' : 'PENDING'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              {wordChallenges.map((c, idx) => (
+                <div key={c.index1Based}>
+                  <label className="block text-[11px] font-mono tabular-nums text-[#8E8E93] mb-1">
+                    Word #{c.index1Based} ({c.part})
+                  </label>
+                  <input
+                    type="text"
+                    disabled={wordsChallengePassed}
+                    value={wordInputs[idx]}
+                    onChange={(e) => {
+                      const next = [...wordInputs] as [string, string, string];
+                      next[idx] = e.target.value;
+                      setWordInputs(next);
+                      setWordsChallengeError(null);
+                    }}
+                    placeholder={`#${c.index1Based}`}
+                    autoComplete="off"
+                    spellCheck={false}
+                    className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93] disabled:opacity-50"
+                  />
+                </div>
+              ))}
+            </div>
+
+            {wordsChallengeError && (
+              <div className="border-l-2 border-[#EF4444] pl-3 py-0.5 text-xs text-[#EF4444]">
+                {wordsChallengeError}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={wordsChallengePassed}
+              onClick={handleVerifyRecoveryWords}
+              className="w-full rounded-md border border-[#232329] bg-[#09090B] hover:bg-[#18181B] disabled:opacity-50 text-[#FAFAFA] px-4 py-2 text-xs font-medium transition-colors"
+            >
+              {wordsChallengePassed ? 'Words Verified' : 'Verify 3 Recovery Words'}
+            </button>
+          </div>
+
+          <button
+            type="button"
+            disabled={!backupGatePassed}
+            onClick={() => setStep(4)}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
+          >
+            {backupGatePassed ? 'Continue to Deploy' : 'Complete Both Checks to Continue'}
+            {backupGatePassed && <ArrowRight className="h-3.5 w-3.5" />}
+          </button>
         </section>
       )}
 
       {/* STEP 4 — Deploy Vault */}
       {step === 4 && (
-        <section className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-6">
-          <div>
-            <h2 className="text-lg font-semibold text-white">Step 4 · Deploy Your Vault via PQVaultFactory</h2>
-            <p className="text-sm text-[#8a99b3] mt-1">
-              Deploys your standalone, immutable <code className="font-mono text-white">HybridPQVault</code> contract on X
-              Layer ({chainId}) with zero admin keys or upgrade proxies.
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs font-mono">
-            <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-              <div className="text-[#8a99b3] text-[10px] uppercase mb-1">Vault Label</div>
-              <div className="text-white">{vaultLabel.trim() || 'AEGIS Smart Vault'}</div>
+        <section className="space-y-6">
+          <div className="border-t border-b border-[#232329] divide-y divide-[#232329] text-xs">
+            <div className="py-3 flex justify-between gap-4">
+              <span className="text-[#8E8E93]">Label</span>
+              <span className="text-[#FAFAFA]">{vaultLabel.trim() || 'AEGIS Smart Vault'}</span>
             </div>
-            <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-              <div className="text-[#8a99b3] text-[10px] uppercase mb-1">Per-Tx ECDSA Limit</div>
-              <div className="text-emerald-300">{ecdsaLimitOkb} OKB (ERC-20 default: 0)</div>
+            <div className="py-3 flex justify-between gap-4">
+              <span className="text-[#8E8E93]">Network</span>
+              <span className="font-mono tabular-nums text-[#FAFAFA]">X Layer ({chainId})</span>
             </div>
-            <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-              <div className="text-[#8a99b3] text-[10px] uppercase mb-1">mlDsaPkHash</div>
-              <div className="text-white break-all">{mlPublicKeyHash}</div>
+            <div className="py-3 flex justify-between gap-4">
+              <span className="text-[#8E8E93]">ECDSA Limit</span>
+              <span className="font-mono tabular-nums text-[#FAFAFA]">
+                {ecdsaLimitOkb} OKB (ERC-20: 0)
+              </span>
             </div>
-            <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-              <div className="text-[#8a99b3] text-[10px] uppercase mb-1">slhDsaPk</div>
-              <div className="text-white break-all">{slhPublicKeyHex}</div>
+            <div className="py-3 flex flex-col gap-1">
+              <span className="text-[#8E8E93]">mlDsaPkHash</span>
+              <span className="font-mono tabular-nums text-[11px] text-[#FAFAFA] break-all">
+                {mlPublicKeyHash}
+              </span>
+            </div>
+            <div className="py-3 flex flex-col gap-1">
+              <span className="text-[#8E8E93]">slhDsaPk</span>
+              <span className="font-mono tabular-nums text-[11px] text-[#FAFAFA] break-all">
+                {slhPublicKeyHex}
+              </span>
             </div>
           </div>
 
           {!isConnected && (
-            <div className="rounded-lg border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs text-amber-200">
-              Connect your wallet in the top navbar to deploy your vault.
+            <div className="border-l-2 border-[#F59E0B] pl-3 py-0.5 text-xs text-[#8E8E93]">
+              Connect your wallet in the top bar to deploy.
             </div>
           )}
 
           {isConnected && walletChainId !== chainId && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/5 p-3.5 text-xs text-amber-200">
-              <span>Your wallet is on chain {walletChainId}. Switch to X Layer ({chainId}) to deploy.</span>
+            <div className="flex items-center justify-between gap-3 border-l-2 border-[#F59E0B] pl-3 py-1 text-xs text-[#8E8E93]">
+              <span>Wallet on chain {walletChainId}. Switch to X Layer ({chainId}).</span>
               <button
                 type="button"
                 onClick={() => switchChain({ chainId })}
-                className="shrink-0 rounded bg-amber-500 text-[#110a00] px-3 py-1.5 font-semibold"
+                className="shrink-0 rounded-md border border-[#232329] bg-[#111113] px-3 py-1 text-xs text-[#FAFAFA] hover:bg-[#18181B]"
               >
-                Switch Network
+                Switch
               </button>
             </div>
           )}
 
           {deployError && (
-            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-3.5 text-xs text-rose-300 break-words">
+            <div className="border-l-2 border-[#EF4444] pl-3 py-0.5 text-xs text-[#EF4444] break-words">
               {deployError}
             </div>
           )}
 
           {deployedVault ? (
-            <div className="rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-5 space-y-4">
-              <div className="flex items-center gap-2 text-base font-semibold text-emerald-300">
-                <CheckCircle2 className="h-5 w-5" />
-                Vault Deployed & Verified Authentic
+            <div className="rounded-md border border-[#232329] bg-[#111113] p-5 space-y-4">
+              <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-wider text-[#22C55E]">
+                <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
+                Vault Deployed
               </div>
-              <div className="text-xs font-mono text-white break-all">Vault Address: {deployedVault}</div>
+              <div className="font-mono tabular-nums text-xs text-[#FAFAFA] break-all">
+                {deployedVault}
+              </div>
               {deployTxHash && (
                 <a
                   href={explorerTxUrl(chainId, deployTxHash)}
                   target="_blank"
                   rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-mono text-emerald-300 hover:underline"
+                  className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8E8E93] hover:text-[#FAFAFA]"
                 >
-                  View Deploy Tx on OKLink <ExternalLink className="h-3.5 w-3.5" />
+                  View transaction on OKLink <ExternalLink className="h-3 w-3" />
                 </a>
               )}
-              <div className="flex flex-wrap gap-3 pt-1">
+              <div className="flex flex-wrap gap-2 pt-2 border-t border-[#232329]">
                 <Link
                   href={`/dashboard?vault=${deployedVault}`}
-                  className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04110b] px-4 py-2 text-xs font-semibold"
+                  className="inline-flex items-center gap-1.5 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[#09090B] px-4 py-2 text-xs font-medium"
                 >
-                  Open Vault Dashboard <ArrowRight className="h-3.5 w-3.5" />
+                  Open Dashboard <ArrowRight className="h-3.5 w-3.5" />
                 </Link>
                 <Link
                   href={`/vault/${deployedVault}?chain=${chainId}`}
-                  className="inline-flex items-center gap-2 rounded-lg border border-emerald-500/40 bg-[#0c1119] text-emerald-300 px-4 py-2 text-xs font-medium"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-[#232329] bg-[#09090B] hover:bg-[#18181B] text-[#FAFAFA] px-4 py-2 text-xs font-medium"
                 >
-                  Open Public Trust Page <ExternalLink className="h-3.5 w-3.5" />
+                  Public Trust Page <ExternalLink className="h-3 w-3" />
                 </Link>
               </div>
             </div>
@@ -851,14 +819,13 @@ export default function SetupPage() {
               type="button"
               disabled={!canDeploy}
               onClick={handleDeploy}
-              className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04110b] px-5 py-3 text-sm font-semibold transition-colors"
+              className="w-full inline-flex items-center justify-center rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
             >
-              <Rocket className="h-4 w-4" />
               {deployBusy
-                ? 'Deploying Vault on X Layer…'
+                ? 'Deploying Vault…'
                 : backupGatePassed
                   ? `Deploy Vault on X Layer (${chainId})`
-                  : 'Locked — Pass Proof-of-Backup Gate First'}
+                  : 'Locked — Complete Verification First'}
             </button>
           )}
         </section>

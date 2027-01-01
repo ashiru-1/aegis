@@ -4,18 +4,7 @@ import { Suspense, useCallback, useEffect, useState } from 'react';
 import { useParams, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { formatEther, formatUnits, isAddress, zeroAddress, type Address, type Hex } from 'viem';
-import {
-  Shield,
-  ShieldAlert,
-  Snowflake,
-  Copy,
-  Check,
-  ExternalLink,
-  CheckCircle2,
-  Plus,
-  RefreshCw,
-  ArrowLeft,
-} from 'lucide-react';
+import { ArrowLeft, Check, Copy, ExternalLink, RefreshCw } from 'lucide-react';
 import { useNetwork } from '@/components/Providers';
 import {
   COMMON_TOKENS,
@@ -48,7 +37,7 @@ interface ActivityEvent {
   detail: string;
   txHash: Hex;
   blockNumber: bigint;
-  badge: 'emerald' | 'amber' | 'sky' | 'slate';
+  tone: 'ok' | 'warn' | 'danger' | 'neutral';
 }
 
 interface TokenRow extends KnownToken {
@@ -93,7 +82,6 @@ function TrustPageInner() {
     try {
       const client = getPublicClient(chainId);
 
-      // 1. Always verify factory.isAegisVault(address) onchain (zero wallet required)
       const isAuthentic = factoryAddress
         ? Boolean(
             await client.readContract({
@@ -123,20 +111,29 @@ function TrustPageInner() {
         return;
       }
 
-      // 2. Parallel reads for authentic vault state
-      const [label, ecdsaOwner, mlDsaPkHash, slhDsaPk, ecdsaLimit, nonce, ecdsaFrozen, pqTxCount, okbBalance, latestBlock] =
-        await Promise.all([
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'label' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaOwner' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'mlDsaPkHash' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'slhDsaPk' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaLimit' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'nonce' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaFrozen' }),
-          client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'pqTxCount' }),
-          client.getBalance({ address: vaultAddress }),
-          client.getBlockNumber(),
-        ]);
+      const [
+        label,
+        ecdsaOwner,
+        mlDsaPkHash,
+        slhDsaPk,
+        ecdsaLimit,
+        nonce,
+        ecdsaFrozen,
+        pqTxCount,
+        okbBalance,
+        latestBlock,
+      ] = await Promise.all([
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'label' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaOwner' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'mlDsaPkHash' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'slhDsaPk' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaLimit' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'nonce' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaFrozen' }),
+        client.readContract({ address: vaultAddress, abi: HYBRID_PQ_VAULT_ABI, functionName: 'pqTxCount' }),
+        client.getBalance({ address: vaultAddress }),
+        client.getBlockNumber(),
+      ]);
 
       setData({
         isAuthentic: true,
@@ -151,7 +148,6 @@ function TrustPageInner() {
         okbBalance,
       });
 
-      // 3. Tracked ERC-20 balances
       const tracked = [...COMMON_TOKENS[chainId], ...customTokens];
       const tokenRows = await Promise.all(
         tracked.map(async (t) => {
@@ -170,7 +166,6 @@ function TrustPageInner() {
       );
       setTokens(tokenRows);
 
-      // 4. Recent activity logs (bounded block range so public RPC stays fast)
       try {
         const fromBlock = latestBlock > 50_000n ? latestBlock - 50_000n : 0n;
         const logs = await client.getContractEvents({
@@ -191,7 +186,7 @@ function TrustPageInner() {
                   detail: `${formatEther((args.amount as bigint) ?? 0n)} OKB from ${shortenHex(String(args.from ?? ''), 4, 4)}`,
                   txHash,
                   blockNumber,
-                  badge: 'slate',
+                  tone: 'neutral',
                 };
               case 'RoutineSpent':
                 return {
@@ -199,47 +194,47 @@ function TrustPageInner() {
                   detail: `ECDSA transfer to ${shortenHex(String(args.to ?? ''), 4, 4)}`,
                   txHash,
                   blockNumber,
-                  badge: 'slate',
+                  tone: 'neutral',
                 };
               case 'PQSpent':
                 return {
-                  name: 'PQSpent (ML-DSA-65)',
-                  detail: `Nonce #${String(args.nonce ?? '?')} → ${shortenHex(String(args.to ?? ''), 4, 4)}`,
+                  name: 'PQSpent',
+                  detail: `ML-DSA-65 nonce #${String(args.nonce ?? '?')} → ${shortenHex(String(args.to ?? ''), 4, 4)}`,
                   txHash,
                   blockNumber,
-                  badge: 'emerald',
+                  tone: 'ok',
                 };
               case 'LimitsUpdated':
                 return {
-                  name: 'LimitsUpdated (ML-DSA-65)',
-                  detail: `New cap: ${formatEther((args.newOkbLimit as bigint) ?? 0n)} OKB`,
+                  name: 'LimitsUpdated',
+                  detail: `New cap ${formatEther((args.newOkbLimit as bigint) ?? 0n)} OKB`,
                   txHash,
                   blockNumber,
-                  badge: 'emerald',
+                  tone: 'warn',
                 };
               case 'QuantumFrozen':
                 return {
                   name: 'QuantumFrozen',
-                  detail: args.viaMLDSA ? 'Triggered via ML-DSA-65 relayer' : 'Triggered via owner fast-path',
+                  detail: args.viaMLDSA ? 'ML-DSA-65 relayer' : 'Owner fast-path',
                   txHash,
                   blockNumber,
-                  badge: 'amber',
+                  tone: 'danger',
                 };
               case 'VaultRecovered':
                 return {
-                  name: 'VaultRecovered (SLH-DSA)',
-                  detail: `Rotated owner to ${shortenHex(String(args.newEcdsaOwner ?? ''), 4, 4)}`,
+                  name: 'VaultRecovered',
+                  detail: `SLH-DSA → owner ${shortenHex(String(args.newEcdsaOwner ?? ''), 4, 4)}`,
                   txHash,
                   blockNumber,
-                  badge: 'sky',
+                  tone: 'ok',
                 };
               case 'EmergencyWithdrawn':
                 return {
-                  name: 'EmergencyWithdrawn (SLH-DSA)',
-                  detail: `Rescued funds to ${shortenHex(String(args.to ?? ''), 4, 4)}`,
+                  name: 'EmergencyWithdrawn',
+                  detail: `SLH-DSA → ${shortenHex(String(args.to ?? ''), 4, 4)}`,
                   txHash,
                   blockNumber,
-                  badge: 'sky',
+                  tone: 'warn',
                 };
               default:
                 return null;
@@ -250,11 +245,11 @@ function TrustPageInner() {
           .slice(0, 20);
         setEvents(mapped);
         if (mapped.length === 0) {
-          setEventsNote('No events in the latest 50,000 blocks. Full history is available on OKLink.');
+          setEventsNote('No events in the latest 50,000 blocks. Full history is on OKLink.');
         }
       } catch {
         setEvents([]);
-        setEventsNote('Public RPC limited event log range. Click OKLink above to inspect complete transaction history.');
+        setEventsNote('Event log window restricted by RPC. View complete history on OKLink.');
       }
     } catch (err) {
       setError(decodeVaultError(err));
@@ -299,248 +294,307 @@ function TrustPageInner() {
     }
   };
 
+  const toneDot = (tone: ActivityEvent['tone']) => {
+    if (tone === 'ok') return 'bg-[#22C55E]';
+    if (tone === 'warn') return 'bg-[#F59E0B]';
+    if (tone === 'danger') return 'bg-[#EF4444]';
+    return 'bg-[#52525B]';
+  };
+
   return (
-    <div className="aegis-grid-bg min-h-[calc(100vh-4rem)]">
-      <div className="mx-auto max-w-5xl px-4 sm:px-6 lg:px-8 py-10 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <Link href="/" className="inline-flex items-center gap-1.5 text-xs text-[#8a99b3] hover:text-white">
-            <ArrowLeft className="h-3.5 w-3.5" /> Back to Lookup
-          </Link>
-          <div className="flex items-center gap-2">
+    <div className="mx-auto max-w-4xl px-4 sm:px-6 py-10 space-y-8">
+      {/* Minimal top navigation row */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs text-[#8E8E93] hover:text-[#FAFAFA] transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" /> Lookup
+        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={load}
+            aria-label="Refresh"
+            className="inline-flex items-center gap-1.5 rounded-md border border-[#232329] bg-[#111113] hover:bg-[#18181B] px-2.5 py-1.5 text-xs text-[#8E8E93] hover:text-[#FAFAFA] transition-colors"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
+          </button>
+          {validAddress && (
             <button
               type="button"
-              onClick={load}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-[#1c2536] bg-[#0c1119] px-3 py-1.5 text-xs text-[#cbd5e1] hover:text-white"
+              onClick={handleCopyShareLink}
+              className="inline-flex items-center gap-1.5 rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[#09090B] px-3 py-1.5 text-xs font-medium transition-colors"
             >
-              <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Refresh
+              {copiedLink ? (
+                <>
+                  <Check className="h-3.5 w-3.5" /> Link Copied
+                </>
+              ) : (
+                <>
+                  <Copy className="h-3.5 w-3.5" /> Copy Share Link
+                </>
+              )}
             </button>
-            {validAddress && (
-              <button
-                type="button"
-                onClick={handleCopyShareLink}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04110b] px-3.5 py-1.5 text-xs font-semibold"
-              >
-                {copiedLink ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedLink ? 'Trust Link Copied!' : 'Share Verification Link'}
-              </button>
-            )}
-          </div>
+          )}
         </div>
+      </div>
 
-        {loading && !data && (
-          <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-12 text-center text-sm text-[#8a99b3]">
-            Querying X Layer ({chainId}) directly — zero wallet required…
+      {loading && !data && (
+        <div className="border-t border-[#232329] py-16 text-center text-xs text-[#52525B]">
+          Verifying onchain state on X Layer ({chainId})…
+        </div>
+      )}
+
+      {error && (
+        <div className="border-l-2 border-[#EF4444] pl-3.5 py-1 text-xs text-[#EF4444]">{error}</div>
+      )}
+
+      {/* Unverified Warning */}
+      {data && !data.isAuthentic && (
+        <div className="rounded-md border border-[#EF4444]/40 bg-[#111113] p-6 space-y-3">
+          <div className="flex items-center gap-2 text-xs font-mono uppercase tracking-[0.12em] text-[#EF4444]">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#EF4444]" />
+            Unverified Contract
           </div>
-        )}
-
-        {error && (
-          <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 p-6 text-sm text-rose-200">{error}</div>
-        )}
-
-        {data && !data.isAuthentic && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-8 space-y-3">
-            <div className="flex items-center gap-2.5 text-rose-300 text-lg font-semibold">
-              <ShieldAlert className="h-6 w-6 shrink-0" />
-              Unverified Address — Not an Authentic AEGIS Vault
-            </div>
-            <p className="text-sm text-rose-200/90 leading-relaxed">
-              Onchain check <code className="font-mono">factory.isAegisVault({rawAddress})</code> returned{' '}
-              <code className="font-mono font-semibold">false</code> on X Layer ({chainId}). Do not trust this address
-              as a post-quantum protected AEGIS vault.
+          <p className="text-sm text-[#FAFAFA]">
+            This address is not an authentic AEGIS vault on X Layer ({chainId}).
+          </p>
+          <p className="text-xs font-mono text-[#8E8E93] break-all">
+            factory.isAegisVault({rawAddress}) == false
+          </p>
+          {!factoryAddress && (
+            <p className="text-xs text-[#F59E0B]">
+              No factory configured for Mainnet (196). Append ?chain=1952 for Testnet vaults.
             </p>
-            {!factoryAddress && (
-              <p className="text-xs text-amber-300">
-                Note: No factory address is configured for X Layer Mainnet (196) yet. If this is a Testnet vault, append{' '}
-                <code className="font-mono">?chain=1952</code>.
-              </p>
-            )}
-            <a
-              href={explorerAddressUrl(chainId, rawAddress)}
-              target="_blank"
-              rel="noreferrer"
-              className="inline-flex items-center gap-1.5 text-xs font-mono text-white underline underline-offset-4"
-            >
-              Inspect on OKLink <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          </div>
-        )}
+          )}
+          <a
+            href={explorerAddressUrl(chainId, rawAddress)}
+            target="_blank"
+            rel="noreferrer"
+            className="inline-flex items-center gap-1 text-xs text-[#8E8E93] hover:text-[#FAFAFA] underline underline-offset-4"
+          >
+            Inspect on OKLink <ExternalLink className="h-3 w-3" />
+          </a>
+        </div>
+      )}
 
-        {data && data.isAuthentic && vaultAddress && (
-          <>
-            {/* Header Card */}
-            <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-5">
-              <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                <div className="space-y-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {data.ecdsaFrozen ? (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-mono font-semibold text-amber-300">
-                        <Snowflake className="h-3.5 w-3.5" />
-                        QUANTUM FROZEN
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-mono font-semibold text-emerald-300">
-                        <Shield className="h-3.5 w-3.5" />
-                        AEGIS QUANTUM-LOCKED
-                      </span>
-                    )}
-                    <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-400">
-                      <CheckCircle2 className="h-3.5 w-3.5" />
-                      Verified by PQVaultFactory ({chainId})
-                    </span>
-                  </div>
-                  <h1 className="text-2xl sm:text-3xl font-semibold text-white">{data.label || 'AEGIS Smart Vault'}</h1>
-                  <p className="font-mono text-xs text-[#8a99b3] break-all">{vaultAddress}</p>
+      {/* Institutional Custody Certificate */}
+      {data && data.isAuthentic && vaultAddress && (
+        <div className="space-y-8">
+          {/* Verification Banner + Balance */}
+          <div className="border-t border-b border-[#232329] py-6 space-y-6">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-[0.12em] text-[#22C55E]">
+                  <span className="h-1.5 w-1.5 rounded-full bg-[#22C55E]" />
+                  VERIFIED AEGIS VAULT
+                </span>
+                <span
+                  className={`inline-flex items-center gap-1.5 rounded-md border border-[#232329] bg-[#111113] px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider ${
+                    data.ecdsaFrozen ? 'text-[#EF4444]' : 'text-[#22C55E]'
+                  }`}
+                >
+                  <span
+                    className={`h-1.5 w-1.5 rounded-full ${
+                      data.ecdsaFrozen ? 'bg-[#EF4444]' : 'bg-[#22C55E]'
+                    }`}
+                  />
+                  {data.ecdsaFrozen ? 'QUANTUM FROZEN' : 'HYBRID ACTIVE'}
+                </span>
+              </div>
+
+              <a
+                href={explorerAddressUrl(chainId, vaultAddress)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-xs text-[#8E8E93] hover:text-[#FAFAFA] transition-colors"
+              >
+                OKLink Explorer <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+
+            <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
+              <div className="space-y-1 min-w-0">
+                <h1 className="text-2xl font-semibold tracking-tight text-[#FAFAFA]">
+                  {data.label || 'AEGIS Smart Vault'}
+                </h1>
+                <p className="font-mono tabular-nums text-xs text-[#8E8E93] break-all">
+                  {vaultAddress}
+                </p>
+              </div>
+              <div className="sm:text-right shrink-0">
+                <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#52525B]">
+                  Live OKB Balance · Chain {chainId}
                 </div>
+                <div className="text-3xl sm:text-4xl font-mono tabular-nums font-medium text-[#FAFAFA]">
+                  {formatEther(data.okbBalance)}
+                  <span className="ml-1.5 text-sm font-normal text-[#8E8E93]">OKB</span>
+                </div>
+              </div>
+            </div>
+          </div>
 
+          {/* 2-Column Cryptographic Commitments Table */}
+          <section className="space-y-3">
+            <h2 className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#52525B]">
+              Onchain Commitments & Policy
+            </h2>
+            <div className="border-t border-b border-[#232329] divide-y divide-[#232329] text-xs">
+              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span className="text-[#8E8E93]">ecdsaOwner</span>
                 <a
-                  href={explorerAddressUrl(chainId, vaultAddress)}
+                  href={explorerAddressUrl(chainId, data.ecdsaOwner)}
                   target="_blank"
                   rel="noreferrer"
-                  className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#111824] px-3.5 py-2 text-xs font-medium text-white hover:border-emerald-500/40"
+                  className="sm:col-span-2 font-mono tabular-nums text-[#FAFAFA] hover:underline break-all inline-flex items-center gap-1.5"
                 >
-                  View on OKLink <ExternalLink className="h-3.5 w-3.5" />
+                  {data.ecdsaOwner}
+                  <ExternalLink className="h-3 w-3 shrink-0 text-[#52525B]" />
                 </a>
               </div>
-
-              {/* Key Metrics */}
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 pt-2 border-t border-[#1c2536]">
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] font-mono uppercase text-[#8a99b3]">Native OKB Balance</div>
-                  <div className="text-xl font-mono font-semibold text-white mt-1">
-                    {formatEther(data.okbBalance)} <span className="text-xs text-[#8a99b3]">OKB</span>
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] font-mono uppercase text-[#8a99b3]">ECDSA Per-Tx Cap</div>
-                  <div className="text-xl font-mono font-semibold text-amber-300 mt-1">
-                    {formatEther(data.ecdsaLimit)} <span className="text-xs text-[#8a99b3]">OKB</span>
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] font-mono uppercase text-[#8a99b3]">Verified PQ Executions</div>
-                  <div className="text-xl font-mono font-semibold text-emerald-300 mt-1">
-                    {data.pqTxCount.toString()}
-                  </div>
-                </div>
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] font-mono uppercase text-[#8a99b3]">Current PQ Nonce</div>
-                  <div className="text-xl font-mono font-semibold text-white mt-1">{data.nonce.toString()}</div>
-                </div>
+              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span className="text-[#8E8E93]">mlDsaPkHash</span>
+                <span className="sm:col-span-2 font-mono tabular-nums text-[#FAFAFA] break-all">
+                  {data.mlDsaPkHash}
+                </span>
+              </div>
+              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span className="text-[#8E8E93]">slhDsaPk</span>
+                <span className="sm:col-span-2 font-mono tabular-nums text-[#FAFAFA] break-all">
+                  {data.slhDsaPk}
+                </span>
+              </div>
+              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span className="text-[#8E8E93]">ecdsaLimit</span>
+                <span className="sm:col-span-2 font-mono tabular-nums text-[#FAFAFA]">
+                  {formatEther(data.ecdsaLimit)} OKB / tx
+                </span>
+              </div>
+              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span className="text-[#8E8E93]">pqTxCount</span>
+                <span className="sm:col-span-2 font-mono tabular-nums text-[#FAFAFA]">
+                  {data.pqTxCount.toString()} verified post-quantum executions
+                </span>
+              </div>
+              <div className="py-3 grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <span className="text-[#8E8E93]">nonce</span>
+                <span className="sm:col-span-2 font-mono tabular-nums text-[#FAFAFA]">
+                  {data.nonce.toString()}
+                </span>
               </div>
             </div>
+          </section>
 
-            {/* Commitments */}
-            <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-4">
-              <h2 className="text-sm font-semibold text-white">Onchain Cryptographic Commitments</h2>
-              <div className="grid grid-cols-1 gap-3 text-xs font-mono">
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] uppercase text-[#8a99b3] mb-1">ECDSA Owner Wallet</div>
-                  <a
-                    href={explorerAddressUrl(chainId, data.ecdsaOwner)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="text-white hover:text-emerald-300 break-all inline-flex items-center gap-1.5"
-                  >
-                    {data.ecdsaOwner} <ExternalLink className="h-3 w-3 shrink-0" />
-                  </a>
-                </div>
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] uppercase text-[#8a99b3] mb-1">
-                    ML-DSA-65 Public Key Hash (<code className="text-emerald-300">mlDsaPkHash</code> · FIPS 204)
-                  </div>
-                  <div className="text-emerald-300 break-all">{data.mlDsaPkHash}</div>
-                </div>
-                <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3.5">
-                  <div className="text-[10px] uppercase text-[#8a99b3] mb-1">
-                    SLH-DSA-SHA2-128s Public Key (<code className="text-sky-300">slhDsaPk</code> · FIPS 205)
-                  </div>
-                  <div className="text-sky-300 break-all">{data.slhDsaPk}</div>
-                </div>
+          {/* ERC-20 Balances */}
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#52525B]">
+                ERC-20 Balances
+              </h2>
+              <form onSubmit={handleAddToken} className="flex gap-2">
+                <input
+                  type="text"
+                  value={customTokenInput}
+                  onChange={(e) => setCustomTokenInput(e.target.value)}
+                  placeholder="Check ERC-20 0x..."
+                  spellCheck={false}
+                  className="w-48 rounded-md border border-[#232329] bg-[#111113] px-2.5 py-1 font-mono text-[11px] text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
+                />
+                <button
+                  type="submit"
+                  className="rounded-md border border-[#232329] bg-[#111113] hover:bg-[#18181B] px-2.5 py-1 text-[11px] text-[#FAFAFA] transition-colors"
+                >
+                  Check
+                </button>
+              </form>
+            </div>
+            {customErr && <p className="text-xs text-[#EF4444]">{customErr}</p>}
+            {tokens.length > 0 ? (
+              <div className="border-t border-b border-[#232329]">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#232329] text-[10px] font-mono uppercase tracking-wider text-[#52525B]">
+                    <tr>
+                      <th className="py-2 pr-3 font-normal">Token</th>
+                      <th className="py-2 px-3 font-normal">Contract</th>
+                      <th className="py-2 pl-3 font-normal text-right">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#232329] font-mono tabular-nums">
+                    {tokens.map((t) => (
+                      <tr key={t.address}>
+                        <td className="py-2.5 pr-3 text-[#FAFAFA]">{t.symbol}</td>
+                        <td className="py-2.5 px-3 text-[#8E8E93]">
+                          {shortenHex(t.address, 6, 4)}
+                        </td>
+                        <td className="py-2.5 pl-3 text-right text-[#FAFAFA]">
+                          {formatUnits(t.balance, t.decimals)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-            </div>
+            ) : (
+              <p className="text-xs text-[#52525B] border-t border-[#232329] pt-3">
+                Enter any ERC-20 contract address to verify this vault&apos;s live token balance.
+              </p>
+            )}
+          </section>
 
-            {/* Tracked ERC-20 Balances */}
-            <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold text-white">Tracked ERC-20 Balances</h2>
-                <form onSubmit={handleAddToken} className="flex gap-2">
-                  <input
-                    type="text"
-                    value={customTokenInput}
-                    onChange={(e) => setCustomTokenInput(e.target.value)}
-                    placeholder="Check ERC-20 0x..."
-                    className="w-52 rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-1.5 font-mono text-xs text-white"
-                  />
-                  <button
-                    type="submit"
-                    className="inline-flex items-center gap-1 rounded-lg border border-[#243044] bg-[#111824] px-2.5 py-1.5 text-xs text-white hover:border-emerald-500/40"
-                  >
-                    <Plus className="h-3.5 w-3.5" /> Check
-                  </button>
-                </form>
+          {/* Horizontal Ledger Table of Recent Onchain Events */}
+          <section className="space-y-3">
+            <h2 className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#52525B]">
+              Onchain Activity Ledger
+            </h2>
+            {events.length > 0 ? (
+              <div className="border-t border-b border-[#232329] overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#232329] text-[10px] font-mono uppercase tracking-wider text-[#52525B]">
+                    <tr>
+                      <th className="py-2.5 pr-3 font-normal">Event</th>
+                      <th className="py-2.5 px-3 font-normal">Details</th>
+                      <th className="py-2.5 px-3 font-normal text-right">Block</th>
+                      <th className="py-2.5 pl-3 font-normal text-right">Transaction</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#232329]">
+                    {events.map((ev, idx) => (
+                      <tr key={`${ev.txHash}-${idx}`} className="hover:bg-[#111113] transition-colors">
+                        <td className="py-3 pr-3 whitespace-nowrap font-mono text-[#FAFAFA]">
+                          <span className="inline-flex items-center gap-2">
+                            <span className={`h-1.5 w-1.5 rounded-full ${toneDot(ev.tone)}`} />
+                            {ev.name}
+                          </span>
+                        </td>
+                        <td className="py-3 px-3 text-[#8E8E93]">{ev.detail}</td>
+                        <td className="py-3 px-3 font-mono tabular-nums text-right text-[#8E8E93]">
+                          {ev.blockNumber.toString()}
+                        </td>
+                        <td className="py-3 pl-3 text-right whitespace-nowrap">
+                          <a
+                            href={explorerTxUrl(chainId, ev.txHash)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 font-mono tabular-nums text-[#8E8E93] hover:text-[#FAFAFA]"
+                          >
+                            {shortenHex(ev.txHash, 4, 4)}
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
               </div>
-              {customErr && <p className="text-xs text-rose-400">{customErr}</p>}
-              {tokens.length === 0 ? (
-                <p className="text-xs text-[#8a99b3]">
-                  Paste any ERC-20 contract address above to verify this vault’s live balance on X Layer ({chainId}).
-                </p>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3 font-mono text-xs">
-                  {tokens.map((t) => (
-                    <div key={t.address} className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                      <div className="text-[#8a99b3]">{t.symbol}</div>
-                      <div className="text-white text-sm font-semibold mt-0.5">
-                        {formatUnits(t.balance, t.decimals)}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </div>
-
-            {/* Recent Activity */}
-            <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-4">
-              <h2 className="text-sm font-semibold text-white">Recent Onchain Activity</h2>
-              {events.length > 0 ? (
-                <div className="divide-y divide-[#1c2536]">
-                  {events.map((ev, idx) => (
-                    <div key={`${ev.txHash}-${idx}`} className="py-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <div className="flex items-center gap-2.5">
-                        <span
-                          className={`rounded px-2 py-0.5 font-mono text-[10px] border ${
-                            ev.badge === 'emerald'
-                              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                              : ev.badge === 'amber'
-                                ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                                : ev.badge === 'sky'
-                                  ? 'border-sky-500/40 bg-sky-500/10 text-sky-300'
-                                  : 'border-[#243044] bg-[#111824] text-[#cbd5e1]'
-                          }`}
-                        >
-                          {ev.name}
-                        </span>
-                        <span className="text-[#cbd5e1]">{ev.detail}</span>
-                      </div>
-                      <a
-                        href={explorerTxUrl(chainId, ev.txHash)}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 font-mono text-[#8a99b3] hover:text-emerald-300"
-                      >
-                        Block {ev.blockNumber.toString()} · {shortenHex(ev.txHash, 4, 4)}
-                        <ExternalLink className="h-3 w-3" />
-                      </a>
-                    </div>
-                  ))}
-                </div>
-              ) : (
-                <div className="text-xs text-[#8a99b3]">{eventsNote || 'No recent events found.'}</div>
-              )}
-            </div>
-          </>
-        )}
-      </div>
+            ) : (
+              <p className="text-xs text-[#52525B] border-t border-[#232329] pt-3">
+                {eventsNote || 'No recent events found.'}
+              </p>
+            )}
+          </section>
+        </div>
+      )}
     </div>
   );
 }
@@ -549,8 +603,8 @@ export default function TrustPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-5xl px-4 py-16 text-center text-sm text-[#8a99b3]">
-          Loading Public Trust Page…
+        <div className="mx-auto max-w-4xl px-4 py-16 text-center text-xs text-[#52525B]">
+          Loading certificate…
         </div>
       }
     >

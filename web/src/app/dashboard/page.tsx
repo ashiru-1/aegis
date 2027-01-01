@@ -15,26 +15,7 @@ import {
   type Hex,
 } from 'viem';
 import { useAccount, useSwitchChain, useWalletClient } from 'wagmi';
-import {
-  Shield,
-  Snowflake,
-  Send,
-  ArrowDownToLine,
-  Copy,
-  Check,
-  ExternalLink,
-  Plus,
-  RefreshCw,
-  AlertCircle,
-  AlertTriangle,
-  KeyRound,
-  LifeBuoy,
-  Sliders,
-  Lock,
-  CheckCircle2,
-  X,
-  Upload,
-} from 'lucide-react';
+import { Check, Copy, ExternalLink, RefreshCw, Upload } from 'lucide-react';
 import { useNetwork } from '@/components/Providers';
 import { KeystoreSignerBox } from '@/components/KeystoreSignerBox';
 import {
@@ -64,7 +45,12 @@ import {
   validate36WordParts,
   type AegisKeystoreV1,
 } from '@/lib/keystore';
-import { deriveSLHDSAPublicKey, signWithMLDSASeed, signWithSLHDSASeed, zeroBytes } from '@/lib/pqc';
+import {
+  deriveSLHDSAPublicKey,
+  signWithMLDSASeed,
+  signWithSLHDSASeed,
+  zeroBytes,
+} from '@/lib/pqc';
 
 interface VaultSnapshot {
   isAuthentic: boolean;
@@ -83,6 +69,16 @@ interface TokenBalanceRow extends KnownToken {
   balance: bigint;
   ecdsaLimit: bigint;
 }
+
+type ActionTab = 'send' | 'deposit' | 'limits' | 'freeze' | 'recover';
+
+const ACTION_TABS: Array<{ id: ActionTab; label: string }> = [
+  { id: 'send', label: 'Send' },
+  { id: 'deposit', label: 'Deposit' },
+  { id: 'limits', label: 'Limits' },
+  { id: 'freeze', label: 'Freeze' },
+  { id: 'recover', label: 'Recover' },
+];
 
 function DashboardInner() {
   const searchParams = useSearchParams();
@@ -105,6 +101,9 @@ function DashboardInner() {
   const [loadingVault, setLoadingVault] = useState(false);
   const [vaultError, setVaultError] = useState<string | null>(null);
 
+  // Right-column active tab
+  const [activeTab, setActiveTab] = useState<ActionTab>('send');
+
   // Tokens
   const [customTokens, setCustomTokens] = useState<KnownToken[]>([]);
   const [tokenBalances, setTokenBalances] = useState<TokenBalanceRow[]>([]);
@@ -114,11 +113,16 @@ function DashboardInner() {
   // Deposit + QR
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copiedAddr, setCopiedAddr] = useState(false);
+  const [copiedTrustLink, setCopiedTrustLink] = useState(false);
   const [depositAmt, setDepositAmt] = useState('0.01');
   const [depositBusy, setDepositBusy] = useState(false);
 
-  // Global status toast
-  const [actionStatus, setActionStatus] = useState<{ kind: 'ok' | 'err'; msg: string; tx?: Hex } | null>(null);
+  // Global status banner
+  const [actionStatus, setActionStatus] = useState<{
+    kind: 'ok' | 'err';
+    msg: string;
+    tx?: Hex;
+  } | null>(null);
 
   // Send panel
   const [sendAsset, setSendAsset] = useState<'OKB' | Address>('OKB');
@@ -129,7 +133,6 @@ function DashboardInner() {
   const [sendBusy, setSendBusy] = useState(false);
 
   // Limit update panel
-  const [showLimits, setShowLimits] = useState(false);
   const [newOkbLimitInput, setNewOkbLimitInput] = useState('');
   const [limitTokenAddr, setLimitTokenAddr] = useState('');
   const [limitTokenAmt, setLimitTokenAmt] = useState('0');
@@ -142,8 +145,7 @@ function DashboardInner() {
   const [freezePassphrase, setFreezePassphrase] = useState('');
   const [freezeBusy, setFreezeBusy] = useState(false);
 
-  // SLH-DSA Cold Recovery & Emergency Rescue Modal
-  const [showRecoveryModal, setShowRecoveryModal] = useState(false);
+  // SLH-DSA Cold Recovery & Emergency Rescue (inline in Recover tab)
   const [recoveryMode, setRecoveryMode] = useState<'recover' | 'emergency'>('recover');
   const [slhSource, setSlhSource] = useState<'words' | 'file'>('words');
   const [partAInput, setPartAInput] = useState('');
@@ -159,10 +161,10 @@ function DashboardInner() {
   const [recoveryBusy, setRecoveryBusy] = useState(false);
   const [recoveryError, setRecoveryError] = useState<string | null>(null);
 
-  const isOwner = !!snapshot && !!address && snapshot.ecdsaOwner.toLowerCase() === address.toLowerCase();
+  const isOwner =
+    !!snapshot && !!address && snapshot.ecdsaOwner.toLowerCase() === address.toLowerCase();
   const wrongNetwork = isConnected && walletChainId !== chainId;
 
-  // Fetch owned vaults from factory
   useEffect(() => {
     if (!address || !factoryAddress) {
       setOwnedVaults([]);
@@ -194,7 +196,6 @@ function DashboardInner() {
     };
   }, [address, factoryAddress, chainId, activeVault, initialVaultParam]);
 
-  // Load vault state + token balances
   const refreshVault = useCallback(async () => {
     if (!activeVault) {
       setSnapshot(null);
@@ -224,14 +225,46 @@ function DashboardInner() {
               args: [activeVault],
             })
           : Promise.resolve(false),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'label' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaOwner' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'mlDsaPkHash' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'slhDsaPk' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaLimit' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'nonce' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'ecdsaFrozen' }),
-        client.readContract({ address: activeVault, abi: HYBRID_PQ_VAULT_ABI, functionName: 'pqTxCount' }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'label',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'ecdsaOwner',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'mlDsaPkHash',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'slhDsaPk',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'ecdsaLimit',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'nonce',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'ecdsaFrozen',
+        }),
+        client.readContract({
+          address: activeVault,
+          abi: HYBRID_PQ_VAULT_ABI,
+          functionName: 'pqTxCount',
+        }),
         client.getBalance({ address: activeVault }),
       ]);
 
@@ -253,7 +286,12 @@ function DashboardInner() {
         tracked.map(async (t) => {
           try {
             const [balance, ecdsaLim] = await Promise.all([
-              client.readContract({ address: t.address, abi: ERC20_ABI, functionName: 'balanceOf', args: [activeVault] }),
+              client.readContract({
+                address: t.address,
+                abi: ERC20_ABI,
+                functionName: 'balanceOf',
+                args: [activeVault],
+              }),
               client.readContract({
                 address: activeVault,
                 abi: HYBRID_PQ_VAULT_ABI,
@@ -280,7 +318,6 @@ function DashboardInner() {
     refreshVault();
   }, [refreshVault]);
 
-  // Generate local QR code for deposit address
   useEffect(() => {
     if (!activeVault) {
       setQrDataUrl('');
@@ -289,7 +326,7 @@ function DashboardInner() {
     QRCode.toDataURL(activeVault, {
       margin: 1,
       width: 140,
-      color: { dark: '#e6ecf5', light: '#070a0f' },
+      color: { dark: '#FAFAFA', light: '#09090B' },
     })
       .then(setQrDataUrl)
       .catch(() => setQrDataUrl(''));
@@ -324,9 +361,21 @@ function DashboardInner() {
     try {
       const client = getPublicClient(chainId);
       const [symbol, name, decimals] = await Promise.all([
-        client.readContract({ address: trimmed as Address, abi: ERC20_ABI, functionName: 'symbol' }),
-        client.readContract({ address: trimmed as Address, abi: ERC20_ABI, functionName: 'name' }),
-        client.readContract({ address: trimmed as Address, abi: ERC20_ABI, functionName: 'decimals' }),
+        client.readContract({
+          address: trimmed as Address,
+          abi: ERC20_ABI,
+          functionName: 'symbol',
+        }),
+        client.readContract({
+          address: trimmed as Address,
+          abi: ERC20_ABI,
+          functionName: 'name',
+        }),
+        client.readContract({
+          address: trimmed as Address,
+          abi: ERC20_ABI,
+          functionName: 'decimals',
+        }),
       ]);
       setCustomTokens((prev) => [
         ...prev,
@@ -359,7 +408,6 @@ function DashboardInner() {
     }
   }, [sendAmount, sendAsset, selectedTokenRow]);
 
-  // Automatic tier detection: Routine ECDSA vs ML-DSA-65 Hybrid/Escape Mode
   const sendRequiresMLDSA = useMemo(() => {
     if (!snapshot) return true;
     if (snapshot.ecdsaFrozen || !isOwner) return true;
@@ -379,7 +427,7 @@ function DashboardInner() {
       return false;
     }
     if (wrongNetwork) {
-      setActionStatus({ kind: 'err', msg: `Switch your wallet network to X Layer (${chainId}).` });
+      setActionStatus({ kind: 'err', msg: `Switch wallet network to X Layer (${chainId}).` });
       return false;
     }
     return true;
@@ -397,7 +445,7 @@ function DashboardInner() {
       const hash = await walletClient.sendTransaction({ to: activeVault, value });
       const receipt = await client.waitForTransactionReceipt({ hash, timeout: 120_000 });
       if (receipt.status !== 'success') throw new Error('Deposit transaction reverted.');
-      setActionStatus({ kind: 'ok', msg: `Deposited ${depositAmt} OKB into vault.`, tx: hash });
+      setActionStatus({ kind: 'ok', msg: `Deposited ${depositAmt} OKB.`, tx: hash });
       await refreshVault();
     } catch (err) {
       setActionStatus({ kind: 'err', msg: decodeVaultError(err) });
@@ -447,9 +495,9 @@ function DashboardInner() {
           txHash = await walletClient.writeContract(request);
         }
       } else {
-        if (!sendKeystore) throw new Error('Upload your ML-DSA-65 keystore to authorize this transfer.');
+        if (!sendKeystore) throw new Error('Upload your ML-DSA-65 keystore to authorize.');
         if (sendKeystore.publicKeyHash.toLowerCase() !== snapshot.mlDsaPkHash.toLowerCase()) {
-          throw new Error('Keystore publicKeyHash does not match this vault’s mlDsaPkHash.');
+          throw new Error('Keystore publicKeyHash does not match this vault.');
         }
         seed = await decryptKeystore(sendKeystore, sendPassphrase);
         const latestBlock = await client.getBlock();
@@ -470,9 +518,8 @@ function DashboardInner() {
           deadline,
         });
         const signed = signWithMLDSASeed(seed, digest);
-        seed = null; // already zeroed in finally inside signWithMLDSASeed
+        seed = null;
 
-        // Mandatory pre-flight simulation against live X Layer RPC before wallet popup
         const { request } = await client.simulateContract({
           account: address,
           address: activeVault,
@@ -488,7 +535,9 @@ function DashboardInner() {
       if (receipt.status !== 'success') throw new Error('Transfer transaction reverted onchain.');
       setActionStatus({
         kind: 'ok',
-        msg: sendRequiresMLDSA ? 'ML-DSA-65 transfer confirmed on X Layer.' : 'Routine ECDSA transfer confirmed.',
+        msg: sendRequiresMLDSA
+          ? 'ML-DSA-65 transfer confirmed.'
+          : 'Routine ECDSA transfer confirmed.',
         tx: txHash,
       });
       setSendAmount('');
@@ -553,14 +602,20 @@ function DashboardInner() {
         address: activeVault,
         abi: HYBRID_PQ_VAULT_ABI,
         functionName: 'updateLimitsWithMLDSA',
-        args: [newOkbWei, tokenAddr, newTokenWei, deadline, signed.publicKeyHex, signed.signatureHex],
+        args: [
+          newOkbWei,
+          tokenAddr,
+          newTokenWei,
+          deadline,
+          signed.publicKeyHex,
+          signed.signatureHex,
+        ],
       });
       const txHash = await walletClient.writeContract(request);
       setLimitPassphrase('');
       const receipt = await client.waitForTransactionReceipt({ hash: txHash, timeout: 120_000 });
       if (receipt.status !== 'success') throw new Error('Limit update reverted.');
-      setActionStatus({ kind: 'ok', msg: 'Routine limits updated via ML-DSA-65.', tx: txHash });
-      setShowLimits(false);
+      setActionStatus({ kind: 'ok', msg: 'Limits updated via ML-DSA-65.', tx: txHash });
       await refreshVault();
     } catch (err) {
       setActionStatus({ kind: 'err', msg: decodeVaultError(err) });
@@ -588,7 +643,9 @@ function DashboardInner() {
         });
         txHash = await walletClient.writeContract(request);
       } else {
-        if (!freezeKeystore) throw new Error('Non-owner relayer freeze requires your ML-DSA-65 keystore.');
+        if (!freezeKeystore) {
+          throw new Error('Non-owner relayer freeze requires your ML-DSA-65 keystore.');
+        }
         seed = await decryptKeystore(freezeKeystore, freezePassphrase);
         const latestBlock = await client.getBlock();
         const deadline = latestBlock.timestamp + 3600n;
@@ -620,7 +677,7 @@ function DashboardInner() {
       if (receipt.status !== 'success') throw new Error('Quantum Freeze reverted.');
       setActionStatus({
         kind: 'ok',
-        msg: 'QUANTUM FREEZE ACTIVATED — routine ECDSA spending is now locked.',
+        msg: 'Quantum Freeze activated — routine ECDSA spending is locked.',
         tx: txHash,
       });
       await refreshVault();
@@ -642,7 +699,7 @@ function DashboardInner() {
         setSlhKeystore(null);
         setSlhFileName(null);
         setRecoveryError(
-          `SLH-DSA file mismatch! Keystore public key (${shortenHex(parsed.publicKeyHex)}) does not match this vault's onchain slhDsaPk (${shortenHex(snapshot.slhDsaPk)}).`,
+          `SLH-DSA file mismatch: keystore key (${shortenHex(parsed.publicKeyHex)}) does not match vault slhDsaPk (${shortenHex(snapshot.slhDsaPk)}).`,
         );
         return;
       }
@@ -669,11 +726,10 @@ function DashboardInner() {
         slhSeed = await decryptKeystore(slhKeystore, slhPassphrase);
       }
 
-      // Verify derived SLH-DSA public key matches vault.slhDsaPk BEFORE expensive signing
       const derivedPub = deriveSLHDSAPublicKey(slhSeed);
       if (derivedPub.publicKeyHex.toLowerCase() !== snapshot.slhDsaPk.toLowerCase()) {
         throw new Error(
-          `Recovery key mismatch! Derived slhDsaPk (${shortenHex(derivedPub.publicKeyHex)}) does not match vault (${shortenHex(snapshot.slhDsaPk)}).`,
+          `Recovery key mismatch: derived slhDsaPk (${shortenHex(derivedPub.publicKeyHex)}) does not match vault (${shortenHex(snapshot.slhDsaPk)}).`,
         );
       }
 
@@ -686,14 +742,15 @@ function DashboardInner() {
         functionName: 'nonce',
       })) as bigint;
 
-      // Yield once so signing spinner updates before SLH-DSA-SHA2-128s signing
       await new Promise((r) => setTimeout(r, 30));
 
       let txHash: Hex;
       if (recoveryMode === 'recover') {
-        if (!isAddress(newOwnerInput.trim())) throw new Error('Enter a valid new ECDSA owner address.');
+        if (!isAddress(newOwnerInput.trim())) {
+          throw new Error('Enter a valid new ECDSA owner address.');
+        }
         if (!/^0x[0-9a-fA-F]{64}$/.test(newMlPkHashInput.trim())) {
-          throw new Error('Enter a valid 32-byte newMlDsaPkHash (0x followed by 64 hex chars).');
+          throw new Error('Enter a valid 32-byte newMlDsaPkHash (0x + 64 hex chars).');
         }
         const nextOwner = newOwnerInput.trim() as Address;
         const nextHash = newMlPkHashInput.trim() as Hex;
@@ -717,13 +774,19 @@ function DashboardInner() {
         });
         txHash = await walletClient.writeContract(request);
       } else {
-        if (!isAddress(rescueTo.trim())) throw new Error('Enter a valid rescue destination address.');
+        if (!isAddress(rescueTo.trim())) {
+          throw new Error('Enter a valid rescue destination address.');
+        }
         const tokenAddr = rescueAsset === 'OKB' ? zeroAddress : rescueAsset;
         const tokenRow =
           rescueAsset === 'OKB'
             ? null
-            : tokenBalances.find((t) => t.address.toLowerCase() === rescueAsset.toLowerCase()) ?? null;
-        const amountWei = parseUnits(rescueAmount.trim(), rescueAsset === 'OKB' ? 18 : (tokenRow?.decimals ?? 18));
+            : (tokenBalances.find((t) => t.address.toLowerCase() === rescueAsset.toLowerCase()) ??
+              null);
+        const amountWei = parseUnits(
+          rescueAmount.trim(),
+          rescueAsset === 'OKB' ? 18 : (tokenRow?.decimals ?? 18),
+        );
         if (amountWei <= 0n) throw new Error('Rescue amount must be greater than zero.');
 
         const digest = buildEmergencyWithdrawDigest({
@@ -748,7 +811,6 @@ function DashboardInner() {
         txHash = await walletClient.writeContract(request);
       }
 
-      // Wipe recovery phrases / passphrase from React state immediately
       setPartAInput('');
       setPartBInput('');
       setSlhPassphrase('');
@@ -759,11 +821,10 @@ function DashboardInner() {
         kind: 'ok',
         msg:
           recoveryMode === 'recover'
-            ? 'Vault recovered: owner + mlDsaPkHash rotated and vault unfrozen.'
+            ? 'Vault recovered: owner and mlDsaPkHash rotated, vault unfrozen.'
             : 'Emergency SLH-DSA withdrawal confirmed.',
         tx: txHash,
       });
-      setShowRecoveryModal(false);
       await refreshVault();
     } catch (err) {
       setRecoveryError(decodeVaultError(err));
@@ -780,19 +841,76 @@ function DashboardInner() {
     setTimeout(() => setCopiedAddr(false), 1800);
   };
 
+  const handleCopyTrustLink = async () => {
+    if (!activeVault) return;
+    await navigator.clipboard.writeText(
+      `${window.location.origin}/vault/${activeVault}?chain=${chainId}`,
+    );
+    setCopiedTrustLink(true);
+    setTimeout(() => setCopiedTrustLink(false), 1800);
+  };
+
   return (
-    <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-      {/* Top Bar: Vault Selector */}
-      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
-        <div>
-          <div className="text-xs font-mono uppercase tracking-widest text-emerald-400">
-            Vault Control Center · X Layer ({chainId})
+    <div className="mx-auto max-w-6xl px-4 sm:px-6 py-8 space-y-6">
+      {/* Top Vault Strip */}
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 border-b border-[#232329] pb-5">
+        <div className="min-w-0 space-y-1">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <h1 className="text-lg font-semibold tracking-tight text-[#FAFAFA] truncate">
+              {snapshot?.label || 'Dashboard'}
+            </h1>
+            {snapshot && (
+              <span
+                className={`inline-flex items-center gap-1.5 rounded-md border border-[#232329] bg-[#111113] px-2 py-0.5 text-[10px] font-mono uppercase tracking-wider ${
+                  snapshot.ecdsaFrozen ? 'text-[#EF4444]' : 'text-[#22C55E]'
+                }`}
+              >
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    snapshot.ecdsaFrozen ? 'bg-[#EF4444]' : 'bg-[#22C55E]'
+                  }`}
+                />
+                {snapshot.ecdsaFrozen ? 'QUANTUM FROZEN' : 'HYBRID ACTIVE'}
+              </span>
+            )}
           </div>
-          <h1 className="text-2xl font-semibold text-white mt-0.5">
-            {snapshot?.label || 'AEGIS Dashboard'}
-          </h1>
+          {activeVault && (
+            <div className="flex flex-wrap items-center gap-3 text-[11px] font-mono tabular-nums text-[#8E8E93]">
+              <span className="break-all">{activeVault}</span>
+              <button
+                type="button"
+                onClick={handleCopyTrustLink}
+                className="inline-flex items-center gap-1 text-[#8E8E93] hover:text-[#FAFAFA] transition-colors font-sans"
+              >
+                {copiedTrustLink ? (
+                  <>
+                    <Check className="h-3 w-3 text-[#22C55E]" /> Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-3 w-3" /> Copy Trust Link
+                  </>
+                )}
+              </button>
+              <Link
+                href={`/vault/${activeVault}?chain=${chainId}`}
+                className="inline-flex items-center gap-1 text-[#8E8E93] hover:text-[#FAFAFA] transition-colors font-sans"
+              >
+                Trust Page <ExternalLink className="h-3 w-3" />
+              </Link>
+              <a
+                href={explorerAddressUrl(chainId, activeVault)}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 text-[#8E8E93] hover:text-[#FAFAFA] transition-colors font-sans"
+              >
+                OKLink <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          )}
         </div>
 
+        {/* Switcher & Paste Input */}
         <form onSubmit={handleLoadVault} className="flex flex-wrap items-center gap-2">
           {ownedVaults.length > 0 && (
             <select
@@ -802,11 +920,11 @@ function DashboardInner() {
                 setActiveVault(v);
                 setVaultInput(v);
               }}
-              className="rounded-lg border border-[#1c2536] bg-[#0c1119] px-3 py-2 font-mono text-xs text-white focus:outline-none focus:border-emerald-500/60"
+              className="rounded-md border border-[#232329] bg-[#111113] px-2.5 py-1.5 font-mono text-xs text-[#FAFAFA] focus:outline-none focus:border-[#8E8E93]"
             >
               {ownedVaults.map((v) => (
                 <option key={v} value={v}>
-                  Owned: {shortenHex(v, 6, 4)}
+                  {shortenHex(v, 5, 4)}
                 </option>
               ))}
             </select>
@@ -815,12 +933,13 @@ function DashboardInner() {
             type="text"
             value={vaultInput}
             onChange={(e) => setVaultInput(e.target.value)}
-            placeholder="Paste any vault 0x... (relayer/recovery)"
-            className="w-72 rounded-lg border border-[#1c2536] bg-[#0c1119] px-3 py-2 font-mono text-xs text-white placeholder:text-[#475569] focus:outline-none focus:border-emerald-500/60"
+            placeholder="Load vault 0x..."
+            spellCheck={false}
+            className="w-48 sm:w-56 rounded-md border border-[#232329] bg-[#111113] px-2.5 py-1.5 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
           />
           <button
             type="submit"
-            className="rounded-lg bg-[#162032] hover:bg-[#1e2c44] border border-[#243044] px-3.5 py-2 text-xs font-medium text-white"
+            className="rounded-md border border-[#232329] bg-[#111113] hover:bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors"
           >
             Load
           </button>
@@ -828,22 +947,23 @@ function DashboardInner() {
             <button
               type="button"
               onClick={refreshVault}
-              title="Refresh onchain state"
-              className="rounded-lg border border-[#1c2536] bg-[#0c1119] hover:border-[#334155] p-2 text-[#8a99b3] hover:text-white"
+              aria-label="Refresh vault"
+              className="rounded-md border border-[#232329] bg-[#111113] hover:bg-[#18181B] p-1.5 text-[#8E8E93] hover:text-[#FAFAFA] transition-colors"
             >
-              <RefreshCw className={`h-4 w-4 ${loadingVault ? 'animate-spin' : ''}`} />
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingVault ? 'animate-spin' : ''}`} />
             </button>
           )}
         </form>
       </div>
 
+      {/* Global feedback lines */}
       {wrongNetwork && (
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200">
-          <span>Wallet is connected to chain {walletChainId}. Switch to X Layer ({chainId}) to sign transactions.</span>
+        <div className="flex items-center justify-between gap-3 border-l-2 border-[#F59E0B] pl-3.5 py-1 text-xs text-[#8E8E93]">
+          <span>Wallet connected to chain {walletChainId}. Switch to X Layer ({chainId}).</span>
           <button
             type="button"
             onClick={() => switchChain({ chainId })}
-            className="shrink-0 rounded bg-amber-500 text-[#110a00] px-3 py-1.5 font-semibold"
+            className="shrink-0 rounded-md border border-[#232329] bg-[#111113] px-3 py-1 text-xs text-[#FAFAFA] hover:bg-[#18181B]"
           >
             Switch Network
           </button>
@@ -852,263 +972,225 @@ function DashboardInner() {
 
       {actionStatus && (
         <div
-          className={`flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3.5 text-xs ${
+          className={`flex flex-wrap items-center justify-between gap-2 border-l-2 pl-3.5 py-1 text-xs ${
             actionStatus.kind === 'ok'
-              ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-200'
-              : 'border-rose-500/30 bg-rose-500/10 text-rose-200'
+              ? 'border-[#22C55E] text-[#FAFAFA]'
+              : 'border-[#EF4444] text-[#EF4444]'
           }`}
         >
-          <div className="flex items-center gap-2">
-            {actionStatus.kind === 'ok' ? (
-              <CheckCircle2 className="h-4 w-4 text-emerald-400 shrink-0" />
-            ) : (
-              <AlertCircle className="h-4 w-4 text-rose-400 shrink-0" />
-            )}
-            <span className="break-words">{actionStatus.msg}</span>
-          </div>
+          <span className="break-words">{actionStatus.msg}</span>
           {actionStatus.tx && (
             <a
               href={explorerTxUrl(chainId, actionStatus.tx)}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex items-center gap-1 font-mono text-emerald-300 hover:underline"
+              className="inline-flex items-center gap-1 font-mono text-[11px] text-[#8E8E93] hover:text-[#FAFAFA]"
             >
-              OKLink Tx <ExternalLink className="h-3.5 w-3.5" />
+              View Tx <ExternalLink className="h-3 w-3" />
             </a>
           )}
         </div>
       )}
 
       {vaultError && (
-        <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 p-4 text-xs text-rose-300">
+        <div className="border-l-2 border-[#EF4444] pl-3.5 py-1 text-xs text-[#EF4444]">
           {vaultError}
         </div>
       )}
 
       {!activeVault && !loadingVault && (
-        <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-10 text-center space-y-4">
-          <Shield className="h-10 w-10 text-emerald-400 mx-auto opacity-80" />
-          <h2 className="text-lg font-semibold text-white">No Vault Selected</h2>
-          <p className="text-sm text-[#8a99b3] max-w-md mx-auto">
-            Connect your wallet to load your AEGIS vaults, paste any vault address above (for relayer freeze or cold
-            recovery), or deploy a new vault.
+        <div className="py-20 text-center space-y-4">
+          <p className="text-sm text-[#8E8E93]">
+            Connect your wallet to load your vaults, paste an address above, or deploy a new vault.
           </p>
           <Link
             href="/setup"
-            className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-[#04110b] px-5 py-2.5 text-sm font-semibold"
+            className="inline-flex items-center justify-center rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[#09090B] px-4 py-2 text-xs font-medium transition-colors"
           >
-            Create Quantum Vault
+            Create Vault
           </Link>
         </div>
       )}
 
+      {/* Clean 2-Column Workspace (60% / 40%) */}
       {activeVault && snapshot && (
-        <>
-          {/* Status Banner */}
-          <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-5 space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                {snapshot.ecdsaFrozen ? (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-amber-500/40 bg-amber-500/15 px-3 py-1 text-xs font-mono font-semibold text-amber-300">
-                    <Snowflake className="h-3.5 w-3.5" />
-                    QUANTUM FROZEN (PQ-ONLY ESCAPE MODE)
-                  </span>
-                ) : (
-                  <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 text-xs font-mono font-semibold text-emerald-300">
-                    <Shield className="h-3.5 w-3.5" />
-                    AEGIS QUANTUM-LOCKED
-                  </span>
-                )}
-                {!snapshot.isAuthentic && (
-                  <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/15 px-2.5 py-1 text-[11px] font-mono text-rose-300">
-                    <AlertTriangle className="h-3 w-3" /> Not in Factory Registry
-                  </span>
-                )}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+          {/* Left column (60%): Balance + ERC-20 table + Policy summary */}
+          <div className="lg:col-span-7 space-y-8">
+            {/* Native OKB Balance */}
+            <div className="space-y-1">
+              <div className="text-[11px] font-mono uppercase tracking-[0.12em] text-[#52525B]">
+                Vault Balance
               </div>
-
-              <div className="flex flex-wrap items-center gap-2 text-xs">
-                <Link
-                  href={`/vault/${activeVault}?chain=${chainId}`}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#111824] hover:border-emerald-500/40 px-3 py-1.5 text-emerald-300"
-                >
-                  Public Trust Page <ExternalLink className="h-3.5 w-3.5" />
-                </Link>
-                <a
-                  href={explorerAddressUrl(chainId, activeVault)}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#111824] px-3 py-1.5 text-[#cbd5e1] hover:text-white"
-                >
-                  OKLink <ExternalLink className="h-3.5 w-3.5" />
-                </a>
+              <div className="text-4xl sm:text-5xl font-mono tabular-nums font-medium tracking-tight text-[#FAFAFA]">
+                {formatEther(snapshot.okbBalance)}
+                <span className="ml-2 text-base font-normal text-[#8E8E93]">OKB</span>
               </div>
+              {!snapshot.isAuthentic && (
+                <p className="pt-1 text-xs text-[#EF4444]">
+                  Warning: address is not registered in PQVaultFactory ({chainId}).
+                </p>
+              )}
             </div>
 
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
-              <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                <div className="text-[#8a99b3] text-[10px] font-mono uppercase">Vault Balance</div>
-                <div className="text-lg font-mono font-semibold text-white mt-0.5">
-                  {formatEther(snapshot.okbBalance)} <span className="text-xs text-[#8a99b3]">OKB</span>
+            {/* Tracked ERC-20 Table */}
+            <div className="space-y-3">
+              <div className="text-xs font-medium text-[#FAFAFA]">ERC-20 Assets</div>
+              <div className="border-t border-[#232329]">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#232329] text-[10px] font-mono uppercase tracking-wider text-[#52525B]">
+                    <tr>
+                      <th className="py-2.5 pr-3 font-normal">Token</th>
+                      <th className="py-2.5 px-3 font-normal text-right">Balance</th>
+                      <th className="py-2.5 pl-3 font-normal text-right">ECDSA Cap</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#232329] font-mono tabular-nums">
+                    {tokenBalances.length === 0 ? (
+                      <tr>
+                        <td colSpan={3} className="py-4 text-[#52525B] font-sans text-xs">
+                          No ERC-20 tokens tracked on this network. Add a token address below.
+                        </td>
+                      </tr>
+                    ) : (
+                      tokenBalances.map((t) => (
+                        <tr key={t.address} className="hover:bg-[#111113] transition-colors">
+                          <td className="py-3 pr-3 text-[#FAFAFA]">
+                            {t.symbol}
+                            <span className="ml-2 text-[10px] text-[#52525B]">
+                              {shortenHex(t.address, 4, 4)}
+                            </span>
+                          </td>
+                          <td className="py-3 px-3 text-right text-[#FAFAFA]">
+                            {formatUnits(t.balance, t.decimals)}
+                          </td>
+                          <td className="py-3 pl-3 text-right text-[#8E8E93]">
+                            {formatUnits(t.ecdsaLimit, t.decimals)}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <form onSubmit={handleAddCustomToken} className="flex gap-2">
+                <input
+                  type="text"
+                  value={customTokenInput}
+                  onChange={(e) => setCustomTokenInput(e.target.value)}
+                  placeholder="Track custom ERC-20 address (0x...)"
+                  spellCheck={false}
+                  className="flex-1 rounded-md border border-[#232329] bg-[#111113] px-3 py-1.5 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
+                />
+                <button
+                  type="submit"
+                  className="shrink-0 rounded-md border border-[#232329] bg-[#111113] hover:bg-[#18181B] px-3 py-1.5 text-xs font-medium text-[#FAFAFA] transition-colors"
+                >
+                  Add Token
+                </button>
+              </form>
+              {customTokenError && <p className="text-xs text-[#EF4444]">{customTokenError}</p>}
+            </div>
+
+            {/* Security Policy Summary */}
+            <div className="space-y-3">
+              <div className="text-xs font-medium text-[#FAFAFA]">Security Policy</div>
+              <div className="border-t border-b border-[#232329] divide-y divide-[#232329] text-xs">
+                <div className="py-2.5 grid grid-cols-3 gap-4">
+                  <span className="text-[#8E8E93]">ECDSA Limit</span>
+                  <span className="col-span-2 font-mono tabular-nums text-[#FAFAFA] text-right">
+                    {formatEther(snapshot.ecdsaLimit)} OKB / tx
+                  </span>
                 </div>
-              </div>
-              <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                <div className="text-[#8a99b3] text-[10px] font-mono uppercase">ECDSA Per-Tx Cap</div>
-                <div className="text-lg font-mono font-semibold text-amber-300 mt-0.5">
-                  {formatEther(snapshot.ecdsaLimit)} <span className="text-xs text-[#8a99b3]">OKB</span>
+                <div className="py-2.5 grid grid-cols-3 gap-4">
+                  <span className="text-[#8E8E93]">PQ Nonce</span>
+                  <span className="col-span-2 font-mono tabular-nums text-[#FAFAFA] text-right">
+                    {snapshot.nonce.toString()}
+                  </span>
                 </div>
-              </div>
-              <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                <div className="text-[#8a99b3] text-[10px] font-mono uppercase">Verified PQ Txs</div>
-                <div className="text-lg font-mono font-semibold text-emerald-300 mt-0.5">
-                  {snapshot.pqTxCount.toString()}
+                <div className="py-2.5 grid grid-cols-3 gap-4">
+                  <span className="text-[#8E8E93]">PQ Executions</span>
+                  <span className="col-span-2 font-mono tabular-nums text-[#FAFAFA] text-right">
+                    {snapshot.pqTxCount.toString()}
+                  </span>
                 </div>
-              </div>
-              <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3">
-                <div className="text-[#8a99b3] text-[10px] font-mono uppercase">PQ Nonce</div>
-                <div className="text-lg font-mono font-semibold text-white mt-0.5">{snapshot.nonce.toString()}</div>
-              </div>
-              <div className="rounded-lg border border-[#1c2536] bg-[#070a0f] p-3 col-span-2 lg:col-span-1">
-                <div className="text-[#8a99b3] text-[10px] font-mono uppercase">ECDSA Owner</div>
-                <div className="text-xs font-mono text-white mt-1.5 break-all">
-                  {shortenHex(snapshot.ecdsaOwner, 6, 4)}
-                  {isOwner && <span className="ml-1.5 text-emerald-400">(you)</span>}
+                <div className="py-2.5 grid grid-cols-3 gap-4 items-center">
+                  <span className="text-[#8E8E93]">ECDSA Owner</span>
+                  <span className="col-span-2 font-mono tabular-nums text-[11px] text-[#FAFAFA] text-right break-all">
+                    {shortenHex(snapshot.ecdsaOwner, 6, 4)}
+                    {isOwner && <span className="ml-1.5 text-[#22C55E] font-sans">(you)</span>}
+                  </span>
+                </div>
+                <div className="py-2.5 flex flex-col gap-1">
+                  <span className="text-[#8E8E93]">mlDsaPkHash (FIPS 204)</span>
+                  <span className="font-mono tabular-nums text-[11px] text-[#8E8E93] break-all">
+                    {snapshot.mlDsaPkHash}
+                  </span>
+                </div>
+                <div className="py-2.5 flex flex-col gap-1">
+                  <span className="text-[#8E8E93]">slhDsaPk (FIPS 205)</span>
+                  <span className="font-mono tabular-nums text-[11px] text-[#8E8E93] break-all">
+                    {snapshot.slhDsaPk}
+                  </span>
                 </div>
               </div>
             </div>
           </div>
 
-          {/* Main Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-            {/* Left column: Balances + Deposit */}
-            <div className="space-y-6">
-              {/* Assets */}
-              <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-5 space-y-4">
-                <h2 className="text-sm font-semibold text-white">Assets & Routine Caps</h2>
-                <div className="space-y-2 text-xs font-mono">
-                  <div className="flex items-center justify-between rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2.5">
-                    <div>
-                      <div className="text-white font-semibold">OKB</div>
-                      <div className="text-[10px] text-[#8a99b3]">Cap: {formatEther(snapshot.ecdsaLimit)} OKB</div>
-                    </div>
-                    <div className="text-white">{formatEther(snapshot.okbBalance)}</div>
-                  </div>
-                  {tokenBalances.map((t) => (
-                    <div
-                      key={t.address}
-                      className="flex items-center justify-between rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2.5"
-                    >
-                      <div>
-                        <div className="text-white font-semibold">{t.symbol}</div>
-                        <div className="text-[10px] text-[#8a99b3]">
-                          Cap: {formatUnits(t.ecdsaLimit, t.decimals)} {t.symbol}
-                        </div>
-                      </div>
-                      <div className="text-white">{formatUnits(t.balance, t.decimals)}</div>
-                    </div>
-                  ))}
-                </div>
-
-                <form onSubmit={handleAddCustomToken} className="space-y-2 pt-2 border-t border-[#1c2536]">
-                  <label className="text-[11px] text-[#8a99b3] block">Add Custom ERC-20 Address</label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={customTokenInput}
-                      onChange={(e) => setCustomTokenInput(e.target.value)}
-                      placeholder="0x..."
-                      className="flex-1 rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-1.5 font-mono text-xs text-white placeholder:text-[#475569]"
-                    />
-                    <button
-                      type="submit"
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#243044] bg-[#111824] px-2.5 py-1.5 text-xs text-white hover:border-emerald-500/40"
-                    >
-                      <Plus className="h-3.5 w-3.5" /> Add
-                    </button>
-                  </div>
-                  {customTokenError && <p className="text-[11px] text-rose-400">{customTokenError}</p>}
-                </form>
-              </div>
-
-              {/* Deposit */}
-              <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-5 space-y-4">
-                <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                  <ArrowDownToLine className="h-4 w-4 text-emerald-400" />
-                  Deposit Funds
-                </div>
-
-                <div className="flex items-center gap-4">
-                  {qrDataUrl && (
-                    <img
-                      src={qrDataUrl}
-                      alt="Vault deposit QR"
-                      className="h-28 w-28 rounded-lg border border-[#243044] bg-[#070a0f] shrink-0"
-                    />
-                  )}
-                  <div className="min-w-0 space-y-2">
-                    <div className="text-[11px] font-mono text-[#8a99b3] break-all">{activeVault}</div>
-                    <button
-                      type="button"
-                      onClick={handleCopyAddress}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-[#243044] bg-[#111824] px-3 py-1.5 text-xs text-white hover:border-emerald-500/40"
-                    >
-                      {copiedAddr ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                      {copiedAddr ? 'Copied!' : 'Copy Address'}
-                    </button>
-                  </div>
-                </div>
-
-                <form onSubmit={handleDepositOkb} className="flex gap-2 pt-2 border-t border-[#1c2536]">
-                  <input
-                    type="number"
-                    step="any"
-                    min="0"
-                    value={depositAmt}
-                    onChange={(e) => setDepositAmt(e.target.value)}
-                    placeholder="OKB amount"
-                    className="flex-1 rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
-                  />
+          {/* Right column (40%): Single Tabbed Action Module */}
+          <div className="lg:col-span-5 rounded-md border border-[#232329] bg-[#111113] overflow-hidden">
+            {/* Tab Bar */}
+            <div className="grid grid-cols-5 border-b border-[#232329] text-[11px] font-medium">
+              {ACTION_TABS.map((tab) => {
+                const active = activeTab === tab.id;
+                return (
                   <button
-                    type="submit"
-                    disabled={depositBusy || !isConnected}
-                    className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04110b] px-4 py-2 text-xs font-semibold"
-                  >
-                    {depositBusy ? 'Sending…' : 'Deposit OKB'}
-                  </button>
-                </form>
-              </div>
-            </div>
-
-            {/* Center/Right column: Auto-tiered Send + Freeze + Limits + Cold Recovery */}
-            <div className="lg:col-span-2 space-y-6">
-              {/* Auto-tiered Transfer */}
-              <form onSubmit={handleSend} className="rounded-xl border border-[#1c2536] bg-[#0c1119] p-6 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
-                    <Send className="h-4 w-4 text-emerald-400" />
-                    Send Assets (Auto-Tiered Authorization)
-                  </div>
-                  <span
-                    className={`rounded-full px-2.5 py-0.5 text-[10px] font-mono uppercase tracking-wider border ${
-                      sendRequiresMLDSA
-                        ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-300'
-                        : 'border-[#243044] bg-[#111824] text-[#cbd5e1]'
+                    key={tab.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(tab.id);
+                      setRecoveryError(null);
+                    }}
+                    className={`py-2.5 transition-colors border-b-2 -mb-px ${
+                      active
+                        ? tab.id === 'freeze'
+                          ? 'border-[#EF4444] text-[#FAFAFA] bg-[#18181B]'
+                          : 'border-[#FAFAFA] text-[#FAFAFA] bg-[#18181B]'
+                        : 'border-transparent text-[#8E8E93] hover:text-[#FAFAFA]'
                     }`}
                   >
-                    {sendRequiresMLDSA
-                      ? snapshot.ecdsaFrozen
-                        ? 'PQ-Only Escape (ML-DSA-65)'
-                        : 'Hybrid Mode (ECDSA + ML-DSA-65)'
-                      : 'Routine ECDSA'}
-                  </span>
-                </div>
+                    {tab.label}
+                  </button>
+                );
+              })}
+            </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="p-5">
+              {/* SEND TAB */}
+              {activeTab === 'send' && (
+                <form onSubmit={handleSend} className="space-y-4">
+                  <div className="flex items-center justify-between text-[11px]">
+                    <span className="text-[#8E8E93]">Authorization</span>
+                    <span
+                      className={`font-mono ${
+                        sendRequiresMLDSA ? 'text-[#F59E0B]' : 'text-[#22C55E]'
+                      }`}
+                    >
+                      {sendRequiresMLDSA
+                        ? snapshot.ecdsaFrozen
+                          ? 'PQ-Only ML-DSA-65'
+                          : 'Hybrid ECDSA + ML-DSA-65'
+                        : 'Routine ECDSA'}
+                    </span>
+                  </div>
+
                   <div>
-                    <label className="block text-[11px] text-[#8a99b3] mb-1">Asset</label>
+                    <label className="block text-[11px] text-[#8E8E93] mb-1">Asset</label>
                     <select
                       value={sendAsset}
                       onChange={(e) => setSendAsset(e.target.value as 'OKB' | Address)}
-                      className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 text-xs text-white"
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 text-xs text-[#FAFAFA] focus:outline-none focus:border-[#8E8E93]"
                     >
                       <option value="OKB">OKB (Native)</option>
                       {tokenBalances.map((t) => (
@@ -1118,8 +1200,9 @@ function DashboardInner() {
                       ))}
                     </select>
                   </div>
+
                   <div>
-                    <label className="block text-[11px] text-[#8a99b3] mb-1">Amount</label>
+                    <label className="block text-[11px] text-[#8E8E93] mb-1">Amount</label>
                     <input
                       type="number"
                       step="any"
@@ -1127,63 +1210,185 @@ function DashboardInner() {
                       value={sendAmount}
                       onChange={(e) => setSendAmount(e.target.value)}
                       placeholder="0.0"
-                      className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono tabular-nums text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                     />
                   </div>
+
                   <div>
-                    <label className="block text-[11px] text-[#8a99b3] mb-1">Recipient (0x...)</label>
+                    <label className="block text-[11px] text-[#8E8E93] mb-1">Recipient</label>
                     <input
                       type="text"
                       value={sendTo}
                       onChange={(e) => setSendTo(e.target.value)}
                       placeholder="0x..."
-                      className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
+                      spellCheck={false}
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                     />
                   </div>
-                </div>
 
-                {sendRequiresMLDSA && (
-                  <KeystoreSignerBox
-                    expectedMlDsaPkHash={snapshot.mlDsaPkHash}
-                    keystore={sendKeystore}
-                    onKeystoreLoaded={setSendKeystore}
-                    passphrase={sendPassphrase}
-                    onPassphraseChange={setSendPassphrase}
-                  />
-                )}
+                  {sendRequiresMLDSA && (
+                    <KeystoreSignerBox
+                      expectedMlDsaPkHash={snapshot.mlDsaPkHash}
+                      keystore={sendKeystore}
+                      onKeystoreLoaded={setSendKeystore}
+                      passphrase={sendPassphrase}
+                      onPassphraseChange={setSendPassphrase}
+                    />
+                  )}
 
-                <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-                  <span className="text-[11px] text-[#8a99b3] flex items-center gap-1.5">
-                    <Lock className="h-3 w-3 text-emerald-400" />
-                    Pre-flight <code className="font-mono">simulateContract</code> runs before opening your wallet.
-                  </span>
                   <button
                     type="submit"
                     disabled={sendBusy || !isConnected}
-                    className="inline-flex items-center gap-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04110b] px-5 py-2.5 text-xs font-semibold"
+                    className="w-full rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
                   >
                     {sendBusy
                       ? 'Simulating & Submitting…'
                       : sendRequiresMLDSA
                         ? 'Sign with ML-DSA-65 & Send'
-                        : 'Send via Routine ECDSA'}
+                        : 'Send'}
                   </button>
-                </div>
-              </form>
 
-              {/* Emergency Actions Row */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                {/* Quantum Freeze */}
-                <div className="rounded-xl border border-amber-500/25 bg-[#0c1119] p-5 space-y-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-amber-300">
-                    <Snowflake className="h-4 w-4" />
-                    Quantum Freeze Kill Switch
-                  </div>
-                  <p className="text-xs text-[#8a99b3]">
-                    {isOwner
-                      ? 'As ecdsaOwner, you can immediately lock all routine ECDSA spending in one click.'
-                      : 'Any connected wallet can freeze this vault by providing a valid ML-DSA-65 signature.'}
+                  <p className="text-[11px] text-[#52525B] text-center">
+                    Pre-flight simulation runs before opening your wallet.
                   </p>
+                </form>
+              )}
+
+              {/* DEPOSIT TAB */}
+              {activeTab === 'deposit' && (
+                <div className="space-y-5">
+                  <div className="flex flex-col items-center gap-3 py-2">
+                    {qrDataUrl && (
+                      <img
+                        src={qrDataUrl}
+                        alt="Vault deposit QR"
+                        className="h-36 w-36 rounded-md border border-[#232329] bg-[#09090B]"
+                      />
+                    )}
+                    <div className="w-full font-mono tabular-nums text-[11px] text-[#8E8E93] break-all text-center">
+                      {activeVault}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleCopyAddress}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-[#232329] bg-[#09090B] hover:bg-[#18181B] px-3 py-1.5 text-xs text-[#FAFAFA] transition-colors"
+                    >
+                      {copiedAddr ? (
+                        <>
+                          <Check className="h-3.5 w-3.5 text-[#22C55E]" /> Address Copied
+                        </>
+                      ) : (
+                        <>
+                          <Copy className="h-3.5 w-3.5 text-[#8E8E93]" /> Copy Address
+                        </>
+                      )}
+                    </button>
+                  </div>
+
+                  <form
+                    onSubmit={handleDepositOkb}
+                    className="space-y-3 border-t border-[#232329] pt-4"
+                  >
+                    <label className="block text-[11px] text-[#8E8E93]">Direct OKB Deposit</label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={depositAmt}
+                      onChange={(e) => setDepositAmt(e.target.value)}
+                      placeholder="0.01"
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono tabular-nums text-xs text-[#FAFAFA] focus:outline-none focus:border-[#8E8E93]"
+                    />
+                    <button
+                      type="submit"
+                      disabled={depositBusy || !isConnected}
+                      className="w-full rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
+                    >
+                      {depositBusy ? 'Depositing…' : 'Deposit OKB'}
+                    </button>
+                  </form>
+                </div>
+              )}
+
+              {/* LIMITS TAB */}
+              {activeTab === 'limits' && (
+                <form onSubmit={handleUpdateLimits} className="space-y-4">
+                  <p className="text-xs text-[#8E8E93]">
+                    Update per-transaction ECDSA caps. Requires ML-DSA-65 authorization.
+                  </p>
+
+                  <div>
+                    <label className="block text-[11px] text-[#8E8E93] mb-1">
+                      New OKB Per-Tx Limit
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={newOkbLimitInput}
+                      onChange={(e) => setNewOkbLimitInput(e.target.value)}
+                      placeholder={formatEther(snapshot.ecdsaLimit)}
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono tabular-nums text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[#8E8E93] mb-1">
+                      ERC-20 Token Address (optional)
+                    </label>
+                    <input
+                      type="text"
+                      value={limitTokenAddr}
+                      onChange={(e) => setLimitTokenAddr(e.target.value)}
+                      placeholder="0x..."
+                      spellCheck={false}
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-[#8E8E93] mb-1">
+                      ERC-20 Per-Tx Cap
+                    </label>
+                    <input
+                      type="number"
+                      step="any"
+                      min="0"
+                      value={limitTokenAmt}
+                      onChange={(e) => setLimitTokenAmt(e.target.value)}
+                      className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono tabular-nums text-xs text-[#FAFAFA] focus:outline-none focus:border-[#8E8E93]"
+                    />
+                  </div>
+
+                  <KeystoreSignerBox
+                    expectedMlDsaPkHash={snapshot.mlDsaPkHash}
+                    keystore={limitKeystore}
+                    onKeystoreLoaded={setLimitKeystore}
+                    passphrase={limitPassphrase}
+                    onPassphraseChange={setLimitPassphrase}
+                  />
+
+                  <button
+                    type="submit"
+                    disabled={limitBusy || !isConnected}
+                    className="w-full rounded-md bg-[#FAFAFA] hover:bg-[#E4E4E7] disabled:opacity-35 text-[#09090B] px-4 py-2.5 text-xs font-medium transition-colors"
+                  >
+                    {limitBusy ? 'Updating Limits…' : 'Sign with ML-DSA-65 & Update'}
+                  </button>
+                </form>
+              )}
+
+              {/* FREEZE TAB */}
+              {activeTab === 'freeze' && (
+                <div className="space-y-4">
+                  <div className="border-l-2 border-[#EF4444] pl-3 py-0.5 text-xs text-[#8E8E93] leading-relaxed">
+                    {snapshot.ecdsaFrozen
+                      ? 'This vault is already Quantum Frozen. Routine ECDSA spending is locked. Use Send (ML-DSA-65) or Recover (SLH-DSA) to move funds or rotate keys.'
+                      : isOwner
+                        ? 'Immediately locks all routine ECDSA spending. Only ML-DSA-65 and SLH-DSA recovery can execute until recovered.'
+                        : 'Freeze from any relayer wallet by signing with your ML-DSA-65 keystore.'}
+                  </div>
+
                   {!isOwner && !snapshot.ecdsaFrozen && (
                     <KeystoreSignerBox
                       expectedMlDsaPkHash={snapshot.mlDsaPkHash}
@@ -1194,44 +1399,41 @@ function DashboardInner() {
                       title="ML-DSA-65 Keystore (Relayer Freeze)"
                     />
                   )}
+
                   <button
                     type="button"
                     disabled={freezeBusy || snapshot.ecdsaFrozen || !isConnected}
                     onClick={handleFreeze}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg border border-amber-500/40 bg-amber-500/15 hover:bg-amber-500/25 disabled:opacity-40 text-amber-200 px-4 py-2.5 text-xs font-semibold transition-colors"
+                    className="w-full rounded-md bg-[#EF4444] hover:bg-[#DC2626] disabled:opacity-35 text-[#FAFAFA] px-4 py-2.5 text-xs font-medium transition-colors"
                   >
-                    <Snowflake className="h-4 w-4" />
                     {snapshot.ecdsaFrozen
-                      ? 'Vault Already Frozen'
+                      ? 'Vault Frozen'
                       : freezeBusy
                         ? 'Freezing Vault…'
                         : isOwner
-                          ? 'Trigger Quantum Freeze (Owner Fast-Path)'
-                          : 'Trigger Quantum Freeze (ML-DSA Relayer)'}
+                          ? 'Trigger Quantum Freeze'
+                          : 'Freeze via ML-DSA-65 Relayer'}
                   </button>
                 </div>
+              )}
 
-                {/* Cold Recovery & Emergency Rescue */}
-                <div className="rounded-xl border border-sky-500/25 bg-[#0c1119] p-5 space-y-3">
-                  <div className="flex items-center gap-2 text-sm font-semibold text-sky-300">
-                    <LifeBuoy className="h-4 w-4" />
-                    SLH-DSA Cold Recovery & Rescue
-                  </div>
-                  <p className="text-xs text-[#8a99b3]">
-                    Use your 36-word BIP-39 Recovery Card or <code className="font-mono">aegis-slhdsa-recovery.json</code>{' '}
-                    to rotate compromised keys, unfreeze, or rescue funds directly from any relayer wallet.
-                  </p>
-                  <div className="grid grid-cols-2 gap-2 pt-1">
+              {/* RECOVER TAB (inline SLH-DSA Cold Recovery & Emergency Rescue) */}
+              {activeTab === 'recover' && (
+                <form onSubmit={handleExecuteSLHDSA} className="space-y-4">
+                  {/* Action mode toggle */}
+                  <div className="grid grid-cols-2 rounded-md border border-[#232329] bg-[#09090B] p-0.5 text-[11px] font-medium">
                     <button
                       type="button"
                       onClick={() => {
                         setRecoveryMode('recover');
                         setRecoveryError(null);
-                        setShowRecoveryModal(true);
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/15 hover:bg-sky-500/25 text-sky-200 px-3 py-2.5 text-xs font-semibold"
+                      className={`py-1.5 rounded-[4px] transition-colors ${
+                        recoveryMode === 'recover'
+                          ? 'bg-[#18181B] text-[#FAFAFA]'
+                          : 'text-[#8E8E93] hover:text-[#FAFAFA]'
+                      }`}
                     >
-                      <KeyRound className="h-3.5 w-3.5" />
                       Rotate & Unfreeze
                     </button>
                     <button
@@ -1239,146 +1441,57 @@ function DashboardInner() {
                       onClick={() => {
                         setRecoveryMode('emergency');
                         setRecoveryError(null);
-                        setShowRecoveryModal(true);
                       }}
-                      className="inline-flex items-center justify-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 hover:bg-rose-500/20 text-rose-200 px-3 py-2.5 text-xs font-semibold"
+                      className={`py-1.5 rounded-[4px] transition-colors ${
+                        recoveryMode === 'emergency'
+                          ? 'bg-[#18181B] text-[#EF4444]'
+                          : 'text-[#8E8E93] hover:text-[#FAFAFA]'
+                      }`}
                     >
-                      <LifeBuoy className="h-3.5 w-3.5" />
                       Emergency Rescue
                     </button>
                   </div>
-                </div>
-              </div>
 
-              {/* Update Limits (Collapsible) */}
-              <div className="rounded-xl border border-[#1c2536] bg-[#0c1119] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => setShowLimits((v) => !v)}
-                  className="w-full px-5 py-4 flex items-center justify-between text-sm font-semibold text-white hover:bg-[#111824]/50 transition-colors"
-                >
-                  <span className="flex items-center gap-2">
-                    <Sliders className="h-4 w-4 text-emerald-400" />
-                    Update Routine ECDSA Limits (Requires ML-DSA-65)
-                  </span>
-                  <span className="text-xs text-[#8a99b3]">{showLimits ? 'Hide' : 'Expand'}</span>
-                </button>
-                {showLimits && (
-                  <form onSubmit={handleUpdateLimits} className="px-5 pb-5 pt-1 space-y-4 border-t border-[#1c2536]">
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                      <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">New OKB Limit</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={newOkbLimitInput}
-                          onChange={(e) => setNewOkbLimitInput(e.target.value)}
-                          placeholder={formatEther(snapshot.ecdsaLimit)}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">ERC-20 Address (optional)</label>
-                        <input
-                          type="text"
-                          value={limitTokenAddr}
-                          onChange={(e) => setLimitTokenAddr(e.target.value)}
-                          placeholder="0x... or leave blank"
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">ERC-20 Routine Cap</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={limitTokenAmt}
-                          onChange={(e) => setLimitTokenAmt(e.target.value)}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
-                        />
-                      </div>
-                    </div>
-                    <KeystoreSignerBox
-                      expectedMlDsaPkHash={snapshot.mlDsaPkHash}
-                      keystore={limitKeystore}
-                      onKeystoreLoaded={setLimitKeystore}
-                      passphrase={limitPassphrase}
-                      onPassphraseChange={setLimitPassphrase}
-                    />
-                    <button
-                      type="submit"
-                      disabled={limitBusy || !isConnected}
-                      className="rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-40 text-[#04110b] px-5 py-2 text-xs font-semibold"
-                    >
-                      {limitBusy ? 'Updating Limits…' : 'Sign with ML-DSA-65 & Update Limits'}
-                    </button>
-                  </form>
-                )}
-              </div>
-            </div>
-          </div>
-
-          {/* Cold Recovery / Emergency Rescue Modal */}
-          {showRecoveryModal && (
-            <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 backdrop-blur-sm">
-              <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-xl border border-[#243044] bg-[#0c1119] p-6 space-y-5 shadow-2xl">
-                <div className="flex items-center justify-between border-b border-[#1c2536] pb-3">
-                  <div>
-                    <div className="text-[10px] font-mono uppercase tracking-widest text-sky-400">
-                      SLH-DSA-SHA2-128s (FIPS 205) · Callable from Any Relayer
-                    </div>
-                    <h3 className="text-lg font-semibold text-white">
-                      {recoveryMode === 'recover' ? 'Rotate Keys & Unfreeze Vault' : 'Emergency Direct Withdrawal'}
-                    </h3>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowRecoveryModal(false)}
-                    className="p-1.5 rounded-lg hover:bg-[#1c2536] text-[#8a99b3] hover:text-white"
-                  >
-                    <X className="h-5 w-5" />
-                  </button>
-                </div>
-
-                <form onSubmit={handleExecuteSLHDSA} className="space-y-4">
-                  {/* Source switcher */}
-                  <div className="inline-flex rounded-lg border border-[#1c2536] bg-[#070a0f] p-0.5 text-xs">
+                  {/* Credential source toggle */}
+                  <div className="flex items-center gap-3 text-[11px]">
                     <button
                       type="button"
                       onClick={() => setSlhSource('words')}
-                      className={`px-3 py-1.5 rounded-md font-medium ${
-                        slhSource === 'words' ? 'bg-[#162032] text-white' : 'text-[#8a99b3]'
+                      className={`pb-0.5 border-b ${
+                        slhSource === 'words'
+                          ? 'border-[#FAFAFA] text-[#FAFAFA]'
+                          : 'border-transparent text-[#8E8E93] hover:text-[#FAFAFA]'
                       }`}
                     >
-                      36-Word Recovery Phrase
+                      36-Word Phrase
                     </button>
                     <button
                       type="button"
                       onClick={() => setSlhSource('file')}
-                      className={`px-3 py-1.5 rounded-md font-medium ${
-                        slhSource === 'file' ? 'bg-[#162032] text-white' : 'text-[#8a99b3]'
+                      className={`pb-0.5 border-b ${
+                        slhSource === 'file'
+                          ? 'border-[#FAFAFA] text-[#FAFAFA]'
+                          : 'border-transparent text-[#8E8E93] hover:text-[#FAFAFA]'
                       }`}
                     >
-                      aegis-slhdsa-recovery.json
+                      Recovery JSON
                     </button>
                   </div>
 
                   {slhSource === 'words' ? (
                     <div className="space-y-3">
                       <div>
-                        <div className="flex items-center justify-between text-[11px] mb-1">
-                          <label className="text-[#cbd5e1]">Part A (Words 1–18)</label>
+                        <div className="flex justify-between text-[11px] mb-1">
+                          <label className="text-[#8E8E93]">Part A (Words 1–18)</label>
                           {wordValidation && (
                             <span
-                              className={`font-mono ${
-                                wordValidation.partA.valid ? 'text-emerald-400' : 'text-amber-300'
+                              className={`font-mono tabular-nums ${
+                                wordValidation.partA.valid ? 'text-[#22C55E]' : 'text-[#F59E0B]'
                               }`}
                             >
                               {wordValidation.partA.valid
-                                ? 'Checksum valid ✓'
-                                : `${wordValidation.partA.wordCount}/18 words`}
+                                ? 'valid'
+                                : `${wordValidation.partA.wordCount}/18`}
                             </span>
                           )}
                         </div>
@@ -1386,27 +1499,29 @@ function DashboardInner() {
                           rows={2}
                           value={partAInput}
                           onChange={(e) => setPartAInput(e.target.value)}
-                          placeholder="Paste or type words 1 through 18 separated by spaces"
+                          placeholder="words 1..18"
                           spellCheck={false}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white focus:outline-none focus:border-sky-500/60"
+                          className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-[11px] text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                         />
                         {wordValidation && !wordValidation.partA.valid && partAInput.trim() && (
-                          <p className="text-[11px] text-rose-400 mt-1">{wordValidation.partA.error}</p>
+                          <p className="text-[11px] text-[#EF4444] mt-1">
+                            {wordValidation.partA.error}
+                          </p>
                         )}
                       </div>
 
                       <div>
-                        <div className="flex items-center justify-between text-[11px] mb-1">
-                          <label className="text-[#cbd5e1]">Part B (Words 19–36)</label>
+                        <div className="flex justify-between text-[11px] mb-1">
+                          <label className="text-[#8E8E93]">Part B (Words 19–36)</label>
                           {wordValidation && (
                             <span
-                              className={`font-mono ${
-                                wordValidation.partB.valid ? 'text-emerald-400' : 'text-amber-300'
+                              className={`font-mono tabular-nums ${
+                                wordValidation.partB.valid ? 'text-[#22C55E]' : 'text-[#F59E0B]'
                               }`}
                             >
                               {wordValidation.partB.valid
-                                ? 'Checksum valid ✓'
-                                : `${wordValidation.partB.wordCount}/18 words`}
+                                ? 'valid'
+                                : `${wordValidation.partB.wordCount}/18`}
                             </span>
                           )}
                         </div>
@@ -1414,20 +1529,26 @@ function DashboardInner() {
                           rows={2}
                           value={partBInput}
                           onChange={(e) => setPartBInput(e.target.value)}
-                          placeholder="Paste or type words 19 through 36 separated by spaces"
+                          placeholder="words 19..36"
                           spellCheck={false}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white focus:outline-none focus:border-sky-500/60"
+                          className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-[11px] text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                         />
                         {wordValidation && !wordValidation.partB.valid && partBInput.trim() && (
-                          <p className="text-[11px] text-rose-400 mt-1">{wordValidation.partB.error}</p>
+                          <p className="text-[11px] text-[#EF4444] mt-1">
+                            {wordValidation.partB.error}
+                          </p>
                         )}
                       </div>
                     </div>
                   ) : (
-                    <div className="space-y-3 rounded-lg border border-[#1c2536] bg-[#070a0f] p-4">
-                      <label className="flex items-center justify-center gap-2 rounded-lg border border-dashed border-[#2c3a52] bg-[#0c1119] px-4 py-3 text-xs text-[#8a99b3] hover:text-white cursor-pointer">
-                        <Upload className="h-4 w-4 text-sky-400" />
-                        <span>{slhFileName ? `Loaded: ${slhFileName}` : 'Choose aegis-slhdsa-recovery.json'}</span>
+                    <div className="space-y-2.5">
+                      <label className="flex items-center justify-between gap-2 rounded-md border border-[#232329] bg-[#09090B] hover:bg-[#18181B] px-3 py-2 text-xs cursor-pointer transition-colors">
+                        <span className="font-mono text-[11px] text-[#8E8E93] truncate">
+                          {slhFileName ? slhFileName : 'Select aegis-slhdsa-recovery.json'}
+                        </span>
+                        <span className="inline-flex items-center gap-1 text-[11px] text-[#FAFAFA]">
+                          <Upload className="h-3.5 w-3.5 text-[#8E8E93]" /> Browse
+                        </span>
                         <input
                           type="file"
                           accept="application/json,.json"
@@ -1441,80 +1562,89 @@ function DashboardInner() {
                         onChange={(e) => setSlhPassphrase(e.target.value)}
                         placeholder="Recovery keystore passphrase"
                         autoComplete="off"
-                        className="w-full rounded-lg border border-[#1c2536] bg-[#0c1119] px-3 py-2 text-xs text-white"
+                        className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                       />
                     </div>
                   )}
 
                   {recoveryMode === 'recover' ? (
-                    <div className="grid grid-cols-1 gap-3 border-t border-[#1c2536] pt-4">
+                    <div className="space-y-3 border-t border-[#232329] pt-3">
                       <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">New ECDSA Owner Address</label>
+                        <label className="block text-[11px] text-[#8E8E93] mb-1">
+                          New ECDSA Owner
+                        </label>
                         <input
                           type="text"
                           value={newOwnerInput}
                           onChange={(e) => setNewOwnerInput(e.target.value)}
                           placeholder={address ?? '0x...'}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
+                          spellCheck={false}
+                          className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">
-                          New ML-DSA-65 Public Key Hash (bytes32)
+                        <label className="block text-[11px] text-[#8E8E93] mb-1">
+                          New mlDsaPkHash (bytes32)
                         </label>
                         <input
                           type="text"
                           value={newMlPkHashInput}
                           onChange={(e) => setNewMlPkHashInput(e.target.value)}
-                          placeholder="0x... (64 hex chars — from your new ML-DSA keystore)"
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
+                          placeholder="0x..."
+                          spellCheck={false}
+                          className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B] focus:outline-none focus:border-[#8E8E93]"
                         />
                       </div>
                     </div>
                   ) : (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-[#1c2536] pt-4">
-                      <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">Asset</label>
-                        <select
-                          value={rescueAsset}
-                          onChange={(e) => setRescueAsset(e.target.value as 'OKB' | Address)}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 text-xs text-white"
-                        >
-                          <option value="OKB">OKB (Native)</option>
-                          {tokenBalances.map((t) => (
-                            <option key={t.address} value={t.address}>
-                              {t.symbol}
-                            </option>
-                          ))}
-                        </select>
+                    <div className="space-y-3 border-t border-[#232329] pt-3">
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block text-[11px] text-[#8E8E93] mb-1">Asset</label>
+                          <select
+                            value={rescueAsset}
+                            onChange={(e) => setRescueAsset(e.target.value as 'OKB' | Address)}
+                            className="w-full rounded-md border border-[#232329] bg-[#09090B] px-2.5 py-2 text-xs text-[#FAFAFA]"
+                          >
+                            <option value="OKB">OKB</option>
+                            {tokenBalances.map((t) => (
+                              <option key={t.address} value={t.address}>
+                                {t.symbol}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] text-[#8E8E93] mb-1">Amount</label>
+                          <input
+                            type="number"
+                            step="any"
+                            min="0"
+                            value={rescueAmount}
+                            onChange={(e) => setRescueAmount(e.target.value)}
+                            placeholder="0.0"
+                            className="w-full rounded-md border border-[#232329] bg-[#09090B] px-2.5 py-2 font-mono tabular-nums text-xs text-[#FAFAFA]"
+                          />
+                        </div>
                       </div>
                       <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">Amount</label>
-                        <input
-                          type="number"
-                          step="any"
-                          min="0"
-                          value={rescueAmount}
-                          onChange={(e) => setRescueAmount(e.target.value)}
-                          placeholder="0.0"
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
-                        />
-                      </div>
-                      <div>
-                        <label className="block text-[11px] text-[#8a99b3] mb-1">Destination (0x...)</label>
+                        <label className="block text-[11px] text-[#8E8E93] mb-1">
+                          Destination Address
+                        </label>
                         <input
                           type="text"
                           value={rescueTo}
                           onChange={(e) => setRescueTo(e.target.value)}
                           placeholder={address ?? '0x...'}
-                          className="w-full rounded-lg border border-[#1c2536] bg-[#070a0f] px-3 py-2 font-mono text-xs text-white"
+                          spellCheck={false}
+                          className="w-full rounded-md border border-[#232329] bg-[#09090B] px-3 py-2 font-mono text-xs text-[#FAFAFA] placeholder:text-[#52525B]"
                         />
                       </div>
                     </div>
                   )}
 
                   {recoveryError && (
-                    <div className="rounded-md border border-rose-500/30 bg-rose-500/10 p-3 text-xs text-rose-300">
+                    <div className="border-l-2 border-[#EF4444] pl-3 py-0.5 text-xs text-[#EF4444]">
                       {recoveryError}
                     </div>
                   )}
@@ -1522,19 +1652,23 @@ function DashboardInner() {
                   <button
                     type="submit"
                     disabled={recoveryBusy || !isConnected}
-                    className="w-full inline-flex items-center justify-center gap-2 rounded-lg bg-sky-500 hover:bg-sky-400 disabled:opacity-40 text-[#04101a] px-4 py-2.5 text-xs font-semibold"
+                    className={`w-full rounded-md px-4 py-2.5 text-xs font-medium disabled:opacity-35 transition-colors ${
+                      recoveryMode === 'emergency'
+                        ? 'bg-[#EF4444] hover:bg-[#DC2626] text-[#FAFAFA]'
+                        : 'bg-[#FAFAFA] hover:bg-[#E4E4E7] text-[#09090B]'
+                    }`}
                   >
                     {recoveryBusy
-                      ? 'Signing SLH-DSA-SHA2-128s & Simulating…'
+                      ? 'Signing SLH-DSA & Simulating…'
                       : recoveryMode === 'recover'
-                        ? 'Sign with SLH-DSA & Recover Vault'
-                        : 'Sign with SLH-DSA & Emergency Withdraw'}
+                        ? 'Sign & Recover Vault'
+                        : 'Sign & Emergency Withdraw'}
                   </button>
                 </form>
-              </div>
+              )}
             </div>
-          )}
-        </>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -1544,8 +1678,8 @@ export default function DashboardPage() {
   return (
     <Suspense
       fallback={
-        <div className="mx-auto max-w-7xl px-4 py-16 text-center text-sm text-[#8a99b3]">
-          Loading AEGIS Dashboard…
+        <div className="mx-auto max-w-6xl px-4 py-16 text-center text-xs text-[#52525B]">
+          Loading dashboard…
         </div>
       }
     >
